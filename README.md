@@ -2,10 +2,49 @@
 
 FastSimpleTensors is a Julia library for contracting and factorizing labelled
 tensors. It handles dense arrays, tensors with conserved charges and fermionic
-exchange signs. The core uses Adapt.jl, LinearAlgebra and Random. CUDA.jl
-and ITensors.jl are optional.
+exchange signs. The core uses Adapt.jl, LinearAlgebra and Random. CUDA.jl,
+ITensors.jl and TensorKit.jl are optional.
+
+## Choosing a tensor backend
+
+FST is the default. The optional Julia extensions can run labelled
+contractions, SVD and QR with ITensors.jl or TensorKit.jl. Add the desired
+library to your project and import it first. Importing alone preserves the
+current selection.
+
+```julia
+using FastSimpleTensors
+using FastSimpleTensors.TensorInterface: tensor_backend, set_tensor_backend!, with_tensor_backend
+import ITensors, TensorKit
+
+i, j, k = Index(3), Index(4), Index(5)
+a = random_tensor(ComplexF64, [i,j])
+b = random_tensor(ComplexF64, [j,k])
+c = with_tensor_backend(:tensorkit) do
+    a * b
+end
+@assert tensor_backend() == :fst
+set_tensor_backend!(:itensors)
+@assert a * b ≈ c
+set_tensor_backend!(:fst)
+```
+
+The same choice applies to TNQS. FST owns storage, labels, signs and
+truncation. For graded tensors each compatible charge block is sent to
+the selected library. The default backend provides fused and batched
+kernels. A scoped override restores its previous value even after an
+exception. Child tasks inherit the override on Julia 1.11 and later.
 
 ## Contraction benchmarks
+
+[Compare v0.1.1 with v0.1.0 on Apple M5 Max](benchmarks/comparison.md).
+The 16 × 16 dense product fell from 2.58 to 1.12 µs. The rank-4 U(1)
+product at dimension 16 fell from 114.75 to 95.42 µs. Interleaved results
+were mixed, with the largest gains on small tensors.
+
+### Paired CPU and GPU baseline (v0.1.0)
+
+These measurements predate the v0.1.1 optimizations.
 
 We timed 37 pairwise contractions in **FastSimpleTensors** (FST),
 **ITensors** (IT) and **TensorKit** (TK) using identical `ComplexF64`
@@ -185,7 +224,9 @@ a fermionic operator to a matrix.
 
 Run `julia --project=. -e 'using Pkg; Pkg.test()'` for the core suite.
 In an environment containing both packages, run `test/itensors.jl` with
-and without the argument `first` to check both import orders.
+and without the argument `first` to check both import orders. With the
+benchmark environment instantiated, run
+`julia --project=benchmarks test/backends.jl` to check all three backends.
 
 ## Origins
 

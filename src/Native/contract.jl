@@ -1,13 +1,39 @@
 is_identity(p) = all(k -> @inbounds(p[k] == k), eachindex(p))
 
 # The entries of `src`, of dimensions `dims`, with leg `p[k]` moved to position `k`.
-permute(src::AbstractVector, dims, p) = vec(permutedims(reshape(src, dims...), p))
+# Keep a simple swap on flat device storage. Use the CUDA permutation
+# implementation for large transposes and arbitrary multi-axis permutations.
+function permute(src::AbstractVector, dims, p)
+    swap = TI.batched_device(src) ? adjacent_swap(dims, p) : nothing
+    if !isnothing(swap)
+        run, nx, ny, _ = swap
+        if run > 1 || min(nx, ny) <= 4
+            dst = similar(src)
+            I = device_index_type(length(src))
+            TI.parallel_for(swap_entry!, src, length(src), dst, src, I(run), I(nx), I(ny))
+            return dst
+        end
+    end
+    return vec(permutedims(reshape(src, dims...), p))
+end
+@inline function swap_entry!(k, dst, src, run::I, nx, ny) where {I}
+    j, r = divrem(I(k) - one(I), run)
+    j, y = divrem(j, ny)
+    b, x = divrem(j, nx)
+    @inbounds dst[k] = src[((b * ny + y) * nx + x) * run + r + one(I)]
+    return
+end
+
 permute(src::Vector, dims, p) = permute!(similar(src), src, dims, p)
 
 # On the CPU, with the rank a run-time value: legs that stay adjacent are fused, and the loop runs
 # over blocks spanned by the leading output leg and the leg with unit stride in the input.
 function permute!(dst::Vector{T}, src::Vector{T}, dims::Vector{Int}, p::Vector{Int}) where {T}
     length(dst) == length(src) == prod(dims; init = 1) || throw(DimensionMismatch("Wrong number of entries."))
+    swap = adjacent_swap(dims, p)
+    # The general run copier already streams long contiguous ranges at
+    # memory bandwidth. Tiling those ranges disrupts prefetching.
+    !isnothing(swap) && first(swap) < 32 && return swap_groups!(dst, src, swap...)
     strides = cumprod([1; dims])
     ds, ss = Int[], Int[]       # dimensions and input strides of the fused output legs
     for i in p
@@ -28,6 +54,49 @@ function permute!(dst::Vector{T}, src::Vector{T}, dims::Vector{Int}, p::Vector{I
     end
     others = [k for k in 2:length(ds) if k != u]
     outer_loop!(dst, src, ds[1], ss[1], ds[u], outs[u], ds[others], ss[others], outs[others])
+    return dst
+end
+
+# Recognize (leading, x, y, batches) -> (leading, y, x, batches).
+# Each group can span several legs. No stride vectors or counters are needed.
+function adjacent_swap(dims, p)
+    lo = findfirst(i -> p[i] != i, eachindex(p))
+    isnothing(lo) && return nothing
+    mid = p[lo]
+    hi = findlast(i -> p[i] != i, eachindex(p))
+    # The first run must be mid:hi, followed by lo:mid-1.
+    for i in lo:hi
+        expected = mid + i - lo
+        p[i] == (expected <= hi ? expected : expected - (hi-lo+1)) || return nothing
+    end
+    span(i, j) = prod(k -> dims[k], i:j; init = 1)
+    return span(1, lo - 1), span(lo, mid - 1), span(mid, hi), span(hi + 1, length(p))
+end
+
+function swap_groups!(dst, src, run, nx, ny, batches)
+    if run == 1
+        # A short, strided input such as the physical leg of an MPS.
+        if nx <= 4
+            for b in 0:(batches-1), x in 0:(nx-1)
+                o = (b * nx + x) * ny
+                i = b * nx * ny + x
+                @inbounds @simd for y in 1:ny
+                    dst[o + y] = src[i + (y-1) * nx + 1]
+                end
+            end
+        else
+            outer_loop!(dst, src, ny, nx, nx, ny, (batches,), (nx*ny,), (nx*ny,))
+        end
+        return dst
+    end
+    # Copy contiguous runs in output order, blocking the two swapped axes.
+    tile = PERMUTE_TILE
+    for b in 0:(batches-1), x0 in 0:tile:(nx-1), y0 in 0:tile:(ny-1)
+        base = b * nx * ny
+        for x in x0:min(x0+tile-1,nx-1), y in y0:min(y0+tile-1,ny-1)
+            copy_run!(dst, (base + x*ny + y)*run, src, (base + y*nx + x)*run, run)
+        end
+    end
     return dst
 end
 
@@ -93,12 +162,12 @@ isrun(p, first) = all(k -> @inbounds(p[k] == first + k - 1), eachindex(p))
 
 # One operand as a matrix with its contracted legs `c` on one side and the free legs `f` on the
 # other. Returns the data and whether the contracted legs come first. Copies only if they must move.
-function operand(t::Tensor, c, f)
+function operand(data, legs, c, f)
     n = length(c)
-    isrun(c, 1) && isrun(f, n + 1) && return t.data, true
-    isrun(f, 1) && isrun(c, length(f) + 1) && return t.data, false
+    isrun(c, 1) && isrun(f, n + 1) && return data, true
+    isrun(f, 1) && isrun(c, length(f) + 1) && return data, false
     first_side = !isempty(c) && c[1] == 1       # keep the leading leg in place
-    return permute(t.data, leg_dims(t.legs), first_side ? [c; f] : [f; c]), first_side
+    return permute(data, leg_dims(legs), first_side ? [c; f] : [f; c]), first_side
 end
 needs_copy(c, f) = !((isrun(c, 1) && isrun(f, length(c) + 1)) || (isrun(f, 1) && isrun(c, length(f) + 1)))
 
@@ -120,24 +189,69 @@ function Base.:*(a::Tensor, b::Tensor)
     # a tensor without legs is a number, which can be on the CPU when the other one is not
     isempty(a.legs) && return b * TI.scalar(a)
     isempty(b.legs) && return a * TI.scalar(b)
+    if isnothing(a.layout) && isnothing(b.layout)
+        backend = TI.tensor_backend()
+        backend === :fst && return dense_product(a.data, a.legs, b.data, b.legs)
+        ca, fa, cb, fb = match_legs(a.legs, b.legs)
+        all(k -> a.legs[ca[k]].dim == b.legs[cb[k]].dim, eachindex(ca)) ||
+            throw(DimensionMismatch("Contracted index dimensions differ."))
+        data = TI.backend_contract(Val(backend), a, b, ca, fa, cb, fb)
+        return Tensor(data, Index[a.legs[fa]; b.legs[fb]], nothing)
+    end
     ca, fa, cb, fb = match_legs(a.legs, b.legs)
-    isnothing(a.layout) && isnothing(b.layout) || return contract_blocks(a, ca, fa, b, cb, fb)
-    all(k -> a.legs[ca[k]].dim == b.legs[cb[k]].dim, eachindex(ca)) || throw(DimensionMismatch("Cannot contract $a with $b."))
+    return contract_blocks(a, ca, fa, b, cb, fb)
+end
+
+# Count a shared suffix/prefix without constructing four position vectors.
+# Any other shared leg invalidates this path, even when the suffix matches.
+function grouped_legs(as, bs)
+    n = 0
+    @inbounds for i in eachindex(as)
+        j = findfirst(==(as[i]), bs)
+        if isnothing(j)
+            n == 0 || return -1
+        else
+            n += 1
+            j == n || return -1
+            as[i].dim == bs[j].dim || throw(DimensionMismatch("Contracted index dimensions differ."))
+        end
+    end
+    return n
+end
+
+# Specialize once on storage, independent of rank and leg sizes.
+function dense_product(x::AbstractVector{T}, as, y::AbstractVector{S}, bs) where {T, S}
+    q = grouped_legs(as, bs)
+    if q >= 0
+        m = length(as) - q
+        legs = Vector{Index}(undef, m + length(bs) - q)
+        copyto!(legs, 1, as, 1, m)
+        copyto!(legs, m + 1, bs, q + 1, length(bs) - q)
+        n = 1
+        @inbounds for j in 1:q
+            n *= bs[j].dim
+        end
+        R = promote_type(T, S)
+        data = multiply(in_type(R, x), false, in_type(R, y), true, length(x) ÷ n, n, length(y) ÷ n)
+        return Tensor(data, legs, nothing)
+    end
+    ca, fa, cb, fb = match_legs(as, bs)
+    all(k -> as[ca[k]].dim == bs[cb[k]].dim, eachindex(ca)) || throw(DimensionMismatch("Contracted index dimensions differ."))
     if !issorted(cb)
         # The contracted legs can follow the order of either operand: copy the smaller one.
         order = sortperm(cb)
-        cost(x, y) = needs_copy(x, fa) * length(a) + needs_copy(y, fb) * length(b)
+        cost(i, j) = needs_copy(i, fa) * length(x) + needs_copy(j, fb) * length(y)
         if cost(ca[order], cb[order]) < cost(ca, cb)
             ca, cb = ca[order], cb[order]
         end
     end
-    A, a_first = operand(a, ca, fa)
-    B, b_first = operand(b, cb, fb)
-    legs = Index[a.legs[fa]; b.legs[fb]]
-    n = prod(k -> a.legs[k].dim, ca; init = 1)
-    T = promote_type(eltype(a), eltype(b))
-    data = multiply(in_type(T, A), a_first, in_type(T, B), b_first, length(a) ÷ n, n, length(b) ÷ n)
-    return Tensor(data, legs)
+    A, a_first = operand(x, as, ca, fa)
+    B, b_first = operand(y, bs, cb, fb)
+    legs = Index[as[fa]; bs[fb]]
+    n = prod(k -> as[k].dim, ca; init = 1)
+    R = promote_type(T, S)
+    data = multiply(in_type(R, A), a_first, in_type(R, B), b_first, length(x) ÷ n, n, length(y) ÷ n)
+    return Tensor(data, legs, nothing)
 end
 
 # Layouts in the same symmetry for two tensors of which one, or both, can be dense
@@ -201,13 +315,20 @@ from_matrices(data, F::Fusion) = F.copies.identity ? data : to_a!(similar(data),
 charge_position(F::Fusion, c) = (r = searchsorted(F.charges, c); isempty(r) ? 0 : first(r))
 
 function multiply_blocks!(data::AbstractVector{T}, C::Fusion, a::AbstractVector{T}, A::Fusion, b::AbstractVector{T}, B::Fusion) where {T}
-    TI.batched_device(data) && return multiply_on_device!(data, C, a, A, b, B)
+    backend = TI.tensor_backend()
+    backend === :fst && TI.batched_device(data) && return multiply_on_device!(data, C, a, A, b, B)
     for (k, c) in enumerate(C.charges)
         i, j = charge_position(A, c), charge_position(B, c)
         if i == 0 || j == 0
             fill!(view(data, (C.offsets[k] + 1):C.offsets[k + 1]), 0)
-        else
+        elseif backend === :fst
             block_product!(data, C.offsets[k], a, A.offsets[i], b, B.offsets[j], C.sizes[k]..., A.sizes[i][2])
+        else
+            # FST handles fusion and fermion signs. The selected package
+            # composes each pair of matching charge matrices.
+            part(x, F, p) = reshape(view(x, (F.offsets[p]+1):F.offsets[p+1]), F.sizes[p])
+            product = TI.backend_matmul(Val(backend), part(a,A,i), part(b,B,j))
+            copyto!(part(data,C,k), product)
         end
     end
     return data

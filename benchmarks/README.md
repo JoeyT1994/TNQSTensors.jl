@@ -82,7 +82,7 @@ For a fresh checkout you can precompile on a CPU node first by running
 Each CSV contains the relative error and all 15 latency samples for every
 library, shape and device.
 
-## Paired CPU and GPU run on Popeye
+## Paired CPU and GPU run on Popeye (v0.1.0)
 
 [Comparison tables](../README.md#contraction-benchmarks) ·
 [Raw CPU and GPU samples](results/popeye.csv)
@@ -104,6 +104,9 @@ library, shape and device.
   about the unofficial Julia build during this run.
 
 ## Independent Apple M5 Max run
+
+[Compare all 37 cases before and after the v0.1.1 changes](comparison.md).
+The tables below retain the v0.1.0 baseline.
 
 [Raw CPU samples](results/m5-max.csv) · Julia 1.12.7 · four Julia threads ·
 one OpenBLAS thread · FastSimpleTensors 0.1.0 (FST) · ITensors 0.9.32 (IT) ·

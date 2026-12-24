@@ -1,6 +1,6 @@
-# How the entries of a graded tensor are stored: every block that charge conservation allows, one
-# after another in one flat vector. Blocks are ordered by the sectors of their legs, the first leg
-# fastest, and each block is column-major. The layout depends only on the sectors and arrows of the
+# The logical order is one column-major block per allowed sector combination, first
+# leg fastest. Grouped U(1) maps instead store these blocks inside contiguous
+# charge matrices. The layout depends only on the sectors and arrows of the
 # legs, so tensors of the same structure share it, and with it the plans for moving their entries.
 #
 # With fermions the order of the legs is part of the tensor: exchanging two odd legs costs a sign. All
@@ -37,19 +37,29 @@ struct Fusion
 end
 Fusion(charges, sizes, offsets, copies) = Fusion(charges, sizes, offsets, copies, Dict())
 
+# The conversion to matrix order is needed only by operations that change
+# the number of legs or concatenate whole blocks. All other plans address
+# the stored entries directly, including when permuting or taking the dual.
+struct Packing
+    copies::Copies
+    rows::Int
+    leading::Vector{Int}
+end
+
 struct Layout
     kinds::Vector{LegKind}
     symmetry::Symmetry
     blocks::Matrix{Int}         # the sector of each leg (row) in each block (column)
     offsets::Vector{Int}
     length::Int
+    packing::Union{Nothing, Packing}
     fusions::Dict{Tuple{Vector{Int}, Int, Bool}, Fusion}
     permutations::Dict{Vector{Int}, Copies}
     signs::Dict{Tuple{Symbol, Vector{Int}}, Copies}
     expansion::Base.RefValue{Union{Nothing, Copies}}
 end
-Layout(kinds, symmetry, blocks, offsets, len) =
-    Layout(kinds, symmetry, blocks, offsets, len, Dict(), Dict(), Dict(), Ref{Union{Nothing, Copies}}(nothing))
+Layout(kinds, symmetry, blocks, offsets, len, packing = nothing) =
+    Layout(kinds, symmetry, blocks, offsets, len, packing, Dict(), Dict(), Dict(), Ref{Union{Nothing, Copies}}(nothing))
 
 const LAYOUTS = Dict{Vector{LegKind}, Layout}()
 const LAYOUT_LOCK = ReentrantLock()
@@ -95,7 +105,23 @@ function build_layout(kinds, symmetry)
             len += d * kinds[1][1].dims[k]
         end
     end
-    return Layout(kinds, symmetry, reshape(blocks, n, :), offsets, len)
+    l = Layout(kinds, symmetry, reshape(blocks, n, :), offsets, len)
+    # A dual has the same physical storage. Sort by the charge of the
+    # outward orientation in both cases. Single-sector legs can also be
+    # ungraded, whose arrows do not flip on conjugation.
+    if symmetry == U1 && n >= 4 && len > 0 && all(k -> length(k[1].charges) > 1, kinds)
+        out = kinds[1][2]
+        split = findfirst(k -> k[2] != out, kinds)
+        if !isnothing(split) && 3 <= split <= n - 1 && all(i -> kinds[i][2] != out, split:n)
+            f = build_fusion(l, collect(1:n), split - 1, true; reverse_charges = !out)
+            if !f.copies.identity
+                leading = [f.sizes[searchsortedlast(f.offsets, off)][1] for off in f.copies.b_offsets]
+                pack = Packing(f.copies, split - 1, leading)
+                return Layout(kinds, symmetry, l.blocks, offsets, len, pack)
+            end
+        end
+    end
+    return l
 end
 
 # Call f(sectors, charge, dim) for every choice of one sector per leg, the first leg fastest.
@@ -177,10 +203,13 @@ function parity(l::Layout, b, legs, out)
     return isodd(count(k -> l.kinds[k][2] == out && is_odd(l, b, k), legs))
 end
 
+block_offset(l::Layout, b) = isnothing(l.packing) ? l.offsets[b] : l.packing.copies.b_offsets[b]
+
 # The strides of the legs within block b
 function block_strides!(strides, l::Layout, b)
     s = 1
     for k in eachindex(l.kinds)
+        !isnothing(l.packing) && k == l.packing.rows + 1 && (s = l.packing.leading[b])
         strides[k] = s
         s *= block_dim(l, b, k)
     end
@@ -204,12 +233,12 @@ end
 fusion(l::Layout, p::Vector{Int}, nrow::Int; ordered = false) =
     plan!(() -> build_fusion(l, p, nrow, ordered), l.fusions, (p, nrow, ordered))
 
-function build_fusion(l::Layout, p, nrow, ordered)
+function build_fusion(l::Layout, p, nrow, ordered; reverse_charges = false)
     rows, cols = p[1:nrow], p[(nrow + 1):end]
     order = ordered ? p : [rows; reverse(cols)]
     row_charge, row_offset, row_dims = fuse_legs(l, rows, false)
     col_charge, col_offset, col_dims = fuse_legs(l, cols, true)
-    charges = sort!([c for c in keys(row_dims) if haskey(col_dims, c)])
+    charges = sort!([c for c in keys(row_dims) if haskey(col_dims, c)]; rev = reverse_charges)
     sizes = [(row_dims[c], col_dims[c]) for c in charges]
     offsets = cumsum([0; prod.(sizes)])
     position = Dict(c => k for (k, c) in enumerate(charges))
@@ -231,7 +260,7 @@ function build_fusion(l::Layout, p, nrow, ordered)
             s *= block_dim(l, b, i)
         end
         negative = reorders_to_minus(l, order, b) ⊻ (!ordered && parity(l, b, cols, true))
-        finish_copy!(copies, l.offsets[b], offsets[k] + row_offset[r] + m * col_offset[c], negative)
+        finish_copy!(copies, block_offset(l, b), offsets[k] + row_offset[r] + m * col_offset[c], negative)
     end
     return Fusion(charges, sizes, offsets, Copies(copies, l.length, l.length))
 end
@@ -266,14 +295,15 @@ function build_permutation(l::Layout, p)
     position = Dict(to.blocks[:, b] => b for b in axes(to.blocks, 2))
     copies = CopyBuilder()
     strides = zeros(Int, length(p))
+    dest = similar(strides)
     for b in axes(l.blocks, 2)
         block_strides!(strides, l, b)
-        s = 1
-        for i in p
-            add_dimension!(copies, block_dim(l, b, i), strides[i], s)
-            s *= block_dim(l, b, i)
+        target = position[l.blocks[p, b]]
+        block_strides!(dest, to, target)
+        for (j, i) in enumerate(p)
+            add_dimension!(copies, block_dim(l, b, i), strides[i], dest[j])
         end
-        finish_copy!(copies, l.offsets[b], to.offsets[position[l.blocks[p, b]]], reorders_to_minus(l, p, b))
+        finish_copy!(copies, block_offset(l, b), block_offset(to, target), reorders_to_minus(l, p, b))
     end
     return Copies(copies, l.length, l.length)
 end
@@ -324,7 +354,7 @@ function build_expansion(l::Layout)
             add_dimension!(copies, block_dim(l, b, k), strides[k], full[k])
             offset += starts[k][l.blocks[k, b]] * full[k]
         end
-        finish_copy!(copies, l.offsets[b], offset)
+        finish_copy!(copies, block_offset(l, b), offset)
     end
     return Copies(copies, l.length, full[end])
 end

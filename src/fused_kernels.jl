@@ -189,6 +189,7 @@ function fused_setup(ψ::Tensor, incoming::Vector)
 end
 
 function TI.fused_norm_message(ψ::Tensor, sinds, incoming::Vector)
+    TI.tensor_backend() === :fst || return nothing
     setup = fused_setup(ψ, incoming)
     isnothing(setup) && return nothing
     a, dims, ψinds, slots, covered = setup
@@ -214,6 +215,7 @@ end
 
 # Single-vertex closure ψ·Πm·(ops)·ψ̄ → scalar; `ops` are (s′, s) operator tensors on site legs.
 function TI.fused_norm_scalar(ψ::Tensor, sinds, incoming::Vector, ops::Vector)
+    TI.tensor_backend() === :fst || return nothing
     setup = fused_setup(ψ, incoming)
     isnothing(setup) && return nothing
     a, dims, ψinds, slots, covered = setup

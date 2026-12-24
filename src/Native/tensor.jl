@@ -344,17 +344,32 @@ TI.dag(C::Combiner) = C             # it takes its arrows from the tensor
 Adapt.adapt_structure(to, C::Combiner) = C
 Base.broadcastable(C::Combiner) = Ref(C)
 Base.:*(C::Combiner, t::Tensor) = t * C
+# Combining legs and direct sums preserve the logical order of whole
+# blocks. Undo matrix packing only at these layout boundaries.
+function whole_blocks(t::Tensor)
+    l = t.layout
+    (isnothing(l) || isnothing(l.packing)) && return t.data
+    return to_a!(similar(t.data), t.data, l.packing.copies)
+end
+function from_whole_blocks(data, legs)
+    l = layout(legs)
+    if !isnothing(l) && !isnothing(l.packing)
+        data = to_b!(similar(data), data, l.packing.copies)
+    end
+    return Tensor(data, legs, l)
+end
+
 function Base.:*(t::Tensor, C::Combiner)
     k = findfirst(==(C.fused), t.legs)
     if !isnothing(k)
         out = t.legs[k].out
-        split = Tensor(t.data, Index[t.legs[1:(k - 1)]; out ? C.legs : TI.dag(C.legs); t.legs[(k + 1):end]])
+        split = from_whole_blocks(whole_blocks(t), Index[t.legs[1:(k - 1)]; out ? C.legs : TI.dag(C.legs); t.legs[(k + 1):end]])
         return out || isnothing(split.layout) ? split : with_signs(split, :columns, collect(k .+ eachindex(C.legs) .- 1))
     end
     rest = TI.uniqueinds(t, C.legs)
     out = same_arrows(C, t)
     out || (t = with_signs(permuted(t, Index[C.legs; rest]), :columns, collect(eachindex(C.legs))))
-    return Tensor(permuted_data(t, Index[C.legs; rest]), Index[with_arrow(C.fused, out); rest])
+    return from_whole_blocks(whole_blocks(permuted(t, Index[C.legs; rest])), Index[with_arrow(C.fused, out); rest])
 end
 
 # Direct sums: the blocks of `a` and `b` are placed diagonally along the summed legs.
@@ -402,14 +417,15 @@ function graded_directsum(rest, news, a, is, b, js)
     for (t, ks) in ((a, is), (b, js))
         order = Index[rest..., ks...]
         part = Tensor(permuted_data(t, order), t.legs[leg_positions(t, order)])
+        raw = whole_blocks(part)
         p = layout(part.legs, symmetry)
         for k in axes(p.blocks, 2)
             to = get(place, p.blocks[:, k] .+ shift, nothing)
             n = (k == size(p.blocks, 2) ? p.length : p.offsets[k + 1]) - p.offsets[k]
             isnothing(to) && throw(ArgumentError("The arrows of the summed indices disagree between $a and $b."))
-            copyto!(data, l.offsets[to] + 1, part.data, p.offsets[k] + 1, n)
+            copyto!(data, l.offsets[to] + 1, raw, p.offsets[k] + 1, n)
         end
         shift[(length(rest) + 1):end] .= [length(sectors_of(i, symmetry).charges) for i in is]
     end
-    return Tensor(data, legs)
+    return from_whole_blocks(data, legs)
 end

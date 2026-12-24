@@ -4,6 +4,8 @@ See the package README for index and factorization conventions.
 """
 module TensorInterface
 
+include("backends.jl")
+
 using LinearAlgebra: LinearAlgebra
 
 # Algorithm selection

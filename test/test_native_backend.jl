@@ -31,6 +31,23 @@ end
         end
     end
 
+    @testset "Adjacent groups and device index mapping" begin
+        for dims in ([2,7,3], [5,2,3,4], [2,1,3,4,2], [9,7,5,3,2])
+            for lo in 1:length(dims)-1, mid in lo+1:length(dims), hi in mid:length(dims)
+                p = [1:lo-1; mid:hi; lo:mid-1; hi+1:length(dims)]
+                x = collect(1:prod(dims))
+                ref = vec(permutedims(reshape(x, dims...), p))
+                @test NB.permute(x, dims, p) == ref
+                run, nx, ny, _ = NB.adjacent_swap(dims, p)
+                for I in (Int32, Int64)
+                    y = similar(x)
+                    TI.parallel_for(NB.swap_entry!, x, length(x), y, x, I(run), I(nx), I(ny))
+                    @test y == ref
+                end
+            end
+        end
+    end
+
     @testset "Contraction" begin
         for _ in 1:100
             pool = [Index(rand(1:4)) for _ in 1:6]
