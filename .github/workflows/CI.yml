@@ -1,0 +1,31 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['1.10', '1']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: ${{ matrix.julia }}
+      - name: Test core
+        run: julia --project=. -t 2 -e 'using Pkg; Pkg.test()'
+      - name: Test optional ITensors conversions in either load order
+        if: matrix.julia == '1'
+        run: |
+          envdir=$(mktemp -d)
+          julia --project="$envdir" -e 'using Pkg; Pkg.develop(path=pwd()); Pkg.add("ITensors")'
+          julia --project="$envdir" test/itensors.jl
+          julia --project="$envdir" test/itensors.jl first
