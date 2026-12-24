@@ -1,0 +1,162 @@
+# Pairwise tensor contractions
+
+Each row measures one allocating product of two labelled `ComplexF64`
+tensors. The three packages receive the same coefficients, physical leg
+order and contracted legs. The suite excludes tensor construction, SVD,
+gate application, message passing and other simulation work.
+
+## Shapes
+
+Write the product as `A[L,K] B[K,R]`, summing over all indices in `K`.
+Each letter denotes a group of legs. The size column gives `n`, the
+bond dimension for the matrix product state (MPS) example.
+
+| Family | L | K | R | Sizes |
+| --- | --- | --- | --- | --- |
+| Matrix | n | n | n | 16, 64, 256, 1024 |
+| MPS | n × 2 | n | 2 × n | 16, 64, 256, 512 |
+| Rank 4 | n × n | n × n | n × n | 4, 8, 16, 32 |
+| Rank 5 | n × n × 2 | n × n | 2 × n × n | 4, 8, 16, 24 |
+| U(1) matrix | 512 | 512 | 512 | 2, 4, 8, 16 or 32 sectors per leg |
+| U(1) rank 4 | n × n | n × n | n × n | 8, 16, 24, 32 with 4 sectors per leg |
+
+The interleaved cases use the same data as the grouped ones, with shared
+legs moved into the middle of the inputs. For example, a rank-4 contraction
+goes from `A[i,j,x,y] B[x,y,k,l]` to `A[i,x,j,y] B[x,k,y,l]`. Both return
+the free indices `i,j,k,l`. Any rearrangement needed by the contraction
+itself is timed. [The problem definitions](problems.jl) specify all permutations.
+
+The U(1) cases use equal degeneracies in sectors 0 through q−1 on each
+leg. Entries vanish unless the total charge of a row matches that of its
+column. All three libraries use their native block-sparse storage. The
+matrix sweep keeps the dense shape fixed as the sector count increases.
+
+## Measurement
+
+- Use allocating `A * B` for FastSimpleTensors and ITensors. TensorKit uses
+  `TensorMap` composition for grouped contractions and `@tensor` with explicit
+  indices for interleaved ones.
+- Generate inputs with a seeded Julia `Xoshiro`. Compute a dense reference
+  by reshaping the unpermuted inputs into matrices and multiplying on the CPU.
+  Restore the output index order and require relative Frobenius error below
+  `1e-11` for each library and device before collecting samples.
+- Check input and output storage and precision. Keep CUDA inputs on the
+  device and disable scalar indexing. Synchronize before the timer and again
+  before stopping it. Host transfers for setup and verification are untimed.
+- Warm up each operation and the timer. Take 15 individual wall-clock
+  samples per library. Rotate the order each round so each package runs
+  first five times. Run a full garbage collection before warm-up, leaving
+  automatic collection enabled throughout the timed rounds. The median
+  includes output allocation and dispatch.
+- All times are in microseconds. The smallest displayed median for each
+  device is bold. Differences of a few percent can vary across runs.
+
+## Reproduce
+
+Run from the FastSimpleTensors checkout using Julia 1.12 or later.
+Benchmark dependencies live in separate environments.
+
+```sh
+julia --startup-file=no --project=benchmarks -e 'using Pkg; Pkg.instantiate()'
+OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=benchmarks -t 4 benchmarks/run.jl cpu cpu.csv
+julia --startup-file=no benchmarks/report.jl cpu.csv
+```
+
+For paired measurements, run both devices on the same GPU node. The GPU
+environment selects CUDA 12.9 for Popeye. These runs use CUDA.jl without
+the optional cuTENSOR extension. On the V100S, cuTENSOR returned
+`CUTENSOR_STATUS_NOT_SUPPORTED` for the first interleaved contraction.
+The tables use a complete run with the same backend settings throughout.
+Use `gpu` in place of `both` for a GPU-only run.
+
+```sh
+julia --startup-file=no --project=benchmarks/gpu -e 'using Pkg; Pkg.instantiate()'
+OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=benchmarks/gpu -t 4 benchmarks/run.jl both paired.csv
+julia --startup-file=no benchmarks/report.jl paired.csv --summary
+```
+
+On Popeye, `sbatch --gpus=v100s-pcie-32gb:1 benchmarks/gpu/run.sbatch` requests a
+single GPU and four CPU cores. The job writes `contractions-<job ID>.csv`.
+For a fresh checkout you can precompile on a CPU node first by running
+`sbatch --wait benchmarks/gpu/prepare.sbatch` before submitting the GPU job.
+Each CSV contains the relative error and all 15 latency samples for every
+library, shape and device.
+
+## Paired CPU and GPU run on Popeye
+
+[Comparison tables](../README.md#contraction-benchmarks) ·
+[Raw CPU and GPU samples](results/popeye.csv)
+
+- Intel Xeon Platinum 8268 at 2.90 GHz, four Julia threads and one OpenBLAS
+  thread. NVIDIA Tesla V100S PCIe 32 GB, driver 580.196.11 and CUDA 12.9.
+- Julia 1.12.7, FastSimpleTensors 0.1.0 (FST, commit `4dc43d2`),
+  ITensors 0.9.34 (IT), TensorKit 0.17.5 (TK), NDTensors 0.4.35,
+  TensorOperations 5.8.6 and CUDA.jl 6.6.0.
+- The nine examples at the top of the README use dimension 256 for matrix
+  and MPS contractions, 16 for higher ranks and eight sectors for the
+  512 × 512 U(1) matrix. Expand the tables below them for all 37 cases.
+- All 222 results passed the reference check. The largest relative error
+  was below `4e-16` on CPU and `1.2e-15` on GPU.
+- For each result, divide the gap between the 4th and 12th sorted samples
+  by the median. The median of those ratios was 8.3% on CPU and 4.2% on
+  GPU. The raw samples show the variation in individual cases.
+- Popeye's Julia module is a cluster build. CUDA.jl issued a warning
+  about the unofficial Julia build during this run.
+
+## Independent Apple M5 Max run
+
+[Raw CPU samples](results/m5-max.csv) · Julia 1.12.7 · four Julia threads ·
+one OpenBLAS thread · FastSimpleTensors 0.1.0 (FST) · ITensors 0.9.32 (IT) ·
+TensorKit 0.17.2 (TK) · NDTensors 0.4.32 · TensorOperations 5.8.2.
+
+### Dense, grouped legs
+
+| Contraction · size | CPU FST | CPU IT | CPU TK |
+| :--- | ---: | ---: | ---: |
+| Matrix · 16 | 2.58 | 1.54 | **1.46** |
+| Matrix · 64 | 51.83 | 50.83 | **50.54** |
+| Matrix · 256 | 2580 | 2586 | **2579** |
+| Matrix · 1024 | **159184** | 159322 | 159191 |
+| MPS · 16 | 4.46 | 3.79 | **3.62** |
+| MPS · 64 | 167.2 | **166.7** | 168.7 |
+| MPS · 256 | 10292 | **10276** | 10311 |
+| MPS · 512 | 80418 | 80762 | **80375** |
+| Rank 4 · 4 | 2.50 | 1.58 | **1.38** |
+| Rank 4 · 8 | 42.25 | 41.08 | **40.83** |
+| Rank 4 · 16 | **2571** | 2594 | 2584 |
+| Rank 4 · 32 | 160807 | 160448 | **160262** |
+| Rank 5 · 4 | 4.71 | 4.00 | **3.71** |
+| Rank 5 · 8 | 178.2 | 175.4 | **173.3** |
+| Rank 5 · 16 | **10117** | 10155 | 10153 |
+| Rank 5 · 24 | **114940** | 115173 | 115282 |
+
+### Dense, interleaved legs
+
+| Contraction · size | CPU FST | CPU IT | CPU TK |
+| :--- | ---: | ---: | ---: |
+| MPS · 16 · interleaved | 6.08 | **5.00** | 5.67 |
+| MPS · 64 · interleaved | 179.8 | **174.2** | 175.1 |
+| MPS · 256 · interleaved | 10428 | 10514 | **10378** |
+| MPS · 512 · interleaved | 81848 | 81962 | **81108** |
+| Rank 4 · 4 · interleaved | 3.62 | **2.92** | 3.17 |
+| Rank 4 · 8 · interleaved | 48.83 | 49.21 | **48.54** |
+| Rank 4 · 16 · interleaved | **2749** | 2790 | 2770 |
+| Rank 4 · 32 · interleaved | 163265 | 164250 | **163051** |
+| Rank 5 · 4 · interleaved | 6.12 | 5.83 | **5.75** |
+| Rank 5 · 8 · interleaved | **196.0** | 199.6 | 200.0 |
+| Rank 5 · 16 · interleaved | 10384 | 10395 | **10362** |
+| Rank 5 · 24 · interleaved | **116617** | 117017 | 116678 |
+
+### U(1) charge conservation
+
+| Contraction · size | CPU FST | CPU IT | CPU TK |
+| :--- | ---: | ---: | ---: |
+| U(1) matrix · 512 · 2 sectors | 5205 | 5327 | **5179** |
+| U(1) matrix · 512 · 4 sectors | 1320 | 1339 | **1316** |
+| U(1) matrix · 512 · 8 sectors | 344.9 | 353.4 | **343.9** |
+| U(1) matrix · 512 · 16 sectors | 93.67 | 102.1 | **93.62** |
+| U(1) matrix · 512 · 32 sectors | **28.04** | 39.92 | 29.96 |
+| U(1) rank 4 · 8 · 4 sectors | 5.67 | 41.62 | **3.79** |
+| U(1) rank 4 · 16 · 4 sectors | 114.8 | 149.5 | **95.00** |
+| U(1) rank 4 · 24 · 4 sectors | 1088 | 1148 | **1002** |
+| U(1) rank 4 · 32 · 4 sectors | 5930 | 5840 | **5572** |
