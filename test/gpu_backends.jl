@@ -1,0 +1,62 @@
+# Run using the benchmarks/gpu environment on a CUDA device.
+using Test, LinearAlgebra, Random
+using Adapt: adapt
+import CUDA, ITensors, TensorKit
+import FastSimpleTensors as FST
+using FastSimpleTensors: TensorInterface as TI
+
+CUDA.functional() || error("GPU tests require a CUDA device")
+CUDA.allowscalar(false)
+
+function check_result(t, ref)
+    @test t.data isa CUDA.CuArray
+    @test eltype(t) == eltype(ref)
+    @test FST.to_cpu(t) ≈ ref
+end
+
+function check_backend(name, T)
+    rng = Xoshiro(919)
+    i, j, k, l = FST.Index.((18, 2, 7, 6))
+    a = FST.random_tensor(rng, T, [i,k,j])
+    b = FST.random_tensor(rng, T, [l,k])
+    ref = a*b
+    scalar_ref = a*a
+    x, y = adapt(CUDA.CuArray,a), adapt(CUDA.CuArray,b)
+    TI.with_tensor_backend(name) do
+        @testset "interleaved" begin
+            check_result(x*y, ref)
+        end
+        @testset "complete contraction" begin
+            check_result(x*x, scalar_ref)
+        end
+        @testset "QR" begin
+            q,r = qr(x,[i,j])
+            @test q.data isa CUDA.CuArray && r.data isa CUDA.CuArray
+            check_result(q*r, a)
+        end
+        @testset "SVD" begin
+            u,s,v = svd(x,[i,j])
+            @test all(t -> t.data isa CUDA.CuArray, (u,s,v))
+            check_result(u*s*v, a)
+        end
+    end
+    @testset "U(1)" begin
+        leg() = FST.new_index(6; charges=[0,0,1,1,1,2])
+        i,j,k,l,m,n = ntuple(_ -> leg(),6)
+        a = FST.random_tensor(rng, T, [i,j,FST.dag(k),FST.dag(l)])
+        b = FST.random_tensor(rng, T, [k,l,FST.dag(m),FST.dag(n)])
+        ref = a*b
+        TI.with_tensor_backend(name) do
+            check_result(adapt(CUDA.CuArray,a)*adapt(CUDA.CuArray,b), ref)
+        end
+    end
+end
+
+@testset "Backend selection on CUDA" begin
+    @testset "$name $T" for name in (:fst,:itensors,:tensorkit), T in (ComplexF64, ComplexF32)
+        println("Testing $name $T")
+        flush(stdout)
+        check_backend(name,T)
+    end
+    @test TI.tensor_backend() === :fst
+end

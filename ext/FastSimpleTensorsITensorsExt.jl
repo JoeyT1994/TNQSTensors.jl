@@ -37,7 +37,9 @@ label(i) = IT.Index(i.id, TI.dim(i), IT.Neither, IT.TagSet(), TI.plev(i))
 function TI.backend_contract(::Backend, a, b, ca, fa, cb, fb)
     ia, ib = label.(a.legs), label.(b.legs)
     c = IT.itensor(a.data, ia) * IT.itensor(b.data, ib)
-    return IT.data(IT.permute(c, [ia[fa]; ib[fb]]))
+    # The product already owns its storage. Reuse it for identity permutations,
+    # including rank-zero results for which a CUDA permutation is invalid.
+    return IT.data(IT.permute(c, [ia[fa]; ib[fb]]; allow_alias = true))
 end
 
 function TI.backend_matmul(::Backend, A, B)
