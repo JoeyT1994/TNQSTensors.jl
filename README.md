@@ -37,14 +37,7 @@ exception. Child tasks inherit the override on Julia 1.11 and later.
 
 ## Contraction benchmarks
 
-[Compare v0.1.1 with v0.1.0 on Apple M5 Max](benchmarks/comparison.md).
-The 16 × 16 dense product fell from 2.58 to 1.12 µs. The rank-4 U(1)
-product at dimension 16 fell from 114.75 to 95.42 µs. Interleaved results
-were mixed, with the largest gains on small tensors.
-
-### Paired CPU and GPU baseline (v0.1.0)
-
-These measurements predate the v0.1.1 optimizations.
+### Paired CPU and GPU measurements (v0.1.1)
 
 We timed 37 pairwise contractions in **FastSimpleTensors** (FST),
 **ITensors** (IT) and **TensorKit** (TK) using identical `ComplexF64`
@@ -61,22 +54,26 @@ state (MPS). Legs are grouped unless marked interleaved.
 
 | Contraction · size | CPU FST | CPU IT | CPU TK | GPU FST | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Matrix · 256 | 1929 | 1922 | **1918** | 71.03 | 69.11 | **66.53** |
-| MPS · 256 | 6946 | 6949 | **6905** | 143.5 | 141.1 | **140.5** |
-| Rank 4 · 16 | 1581 | 1560 | **1557** | 71.41 | 69.30 | **67.64** |
-| Rank 5 · 16 | 6818 | **6732** | 6794 | 134.6 | 132.4 | **131.5** |
-| MPS · 256 · interleaved | 7436 | 6933 | **6420** | 150.1 | 148.0 | **141.9** |
-| Rank 4 · 16 · interleaved | 1890 | 1889 | **1843** | 90.14 | 82.63 | **79.12** |
-| Rank 5 · 16 · interleaved | 6795 | 6876 | **6319** | 143.3 | 138.3 | **133.0** |
-| U(1) matrix · 512 · 8 sectors | 263.0 | 359.9 | **254.9** | **36.54** | 191.2 | 174.9 |
-| U(1) rank 4 · 16 · 4 sectors | 164.0 | 268.6 | **87.78** | **77.60** | 2266 | 156.4 |
+| Matrix · 256 | 1899 | **1880** | 1886 | **66.01** | 69.72 | 67.04 |
+| MPS · 256 | 6614 | 6618 | **6600** | **138.2** | 140.4 | 139.6 |
+| Rank 4 · 16 | 1536 | **1502** | 1536 | **64.56** | 67.52 | 66.08 |
+| Rank 5 · 16 | 5873 | 5881 | **5851** | **125.9** | 129.5 | 128.0 |
+| MPS · 256 · interleaved | 6869 | 6929 | **6357** | 144.7 | 146.5 | **140.3** |
+| Rank 4 · 16 · interleaved | **1616** | 1819 | 1888 | 84.09 | 81.24 | **77.86** |
+| Rank 5 · 16 · interleaved | **6604** | 6911 | 6611 | 141.9 | 138.0 | **132.1** |
+| U(1) matrix · 512 · 8 sectors | 264.2 | 354.4 | **256.2** | **39.45** | 208.4 | 193.3 |
+| U(1) rank 4 · 16 · 4 sectors | 89.05 | 262.0 | **83.92** | **56.89** | 2307 | 157.1 |
 
-For the grouped MPS contraction at bond dimension 256, the three libraries
-took 6.91–6.95 ms on CPU and 140.5–143.5 µs on GPU. The U(1) results depended
-more on the device. TensorKit had the lowest CPU median in all nine cases
-and FastSimpleTensors had the lowest GPU median in all nine. On GPU the
-two were within 1% for the 512 × 512 matrix with two sectors. With 32
-sectors, FST took 33.54 µs, IT 557.4 µs and TK 500.5 µs. Small differences
+The largest interleaved contractions were close on the GPU. For rank 4
+at dimension 32, FST took 1.568 ms, IT took 1.586 ms and TK took 1.574 ms.
+On the CPU, [reusing the two input buffers](benchmarks/README.md#large-interleaved-contractions)
+cut allocations for this case from 48 to 16 MiB per call with a warm
+workspace. TK still led on interleaved MPS products, including 46.38 ms
+against FST’s 48.34 ms at bond dimension 512.
+
+The U(1) results depended on the device. TK had the lowest CPU median and
+FST had the lowest GPU median in all nine cases. With 32 sectors FST took
+35.72 µs on GPU, IT took 567.6 µs and TK took 504.3 µs. Small differences
 can vary across runs.
 
 <details>
@@ -84,22 +81,22 @@ can vary across runs.
 
 | Contraction · size | CPU FST | CPU IT | CPU TK | GPU FST | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Matrix · 16 | 4.24 | 2.97 | **2.38** | 35.48 | 33.53 | **31.85** |
-| Matrix · 64 | 40.36 | 36.22 | **33.99** | 46.64 | 44.62 | **43.02** |
-| Matrix · 256 | 1929 | 1922 | **1918** | 71.03 | 69.11 | **66.53** |
-| Matrix · 1024 | 88236 | 87943 | **87056** | 1753 | 1752 | **1645** |
-| MPS · 16 | 6.97 | 5.95 | **5.06** | 36.21 | 33.95 | **32.97** |
-| MPS · 64 | 127.2 | 124.5 | **122.2** | 45.63 | 45.10 | **42.48** |
-| MPS · 256 | 6946 | 6949 | **6905** | 143.5 | 141.1 | **140.5** |
-| MPS · 512 | 44431 | **44151** | 44183 | 905.2 | 902.1 | **899.5** |
-| Rank 4 · 4 | 4.63 | 3.34 | **3.04** | 34.79 | 32.87 | **31.57** |
-| Rank 4 · 8 | 37.83 | 36.38 | **35.49** | 46.38 | 43.99 | **42.72** |
-| Rank 4 · 16 | 1581 | 1560 | **1557** | 71.41 | 69.30 | **67.64** |
-| Rank 4 · 32 | 86785 | **86479** | 86693 | 1646 | 1644 | **1638** |
-| Rank 5 · 4 | 11.99 | 10.81 | **10.60** | 35.31 | 33.63 | **32.71** |
-| Rank 5 · 8 | 217.3 | 215.2 | **213.2** | 45.05 | 43.43 | **41.96** |
-| Rank 5 · 16 | 6818 | **6732** | 6794 | 134.6 | 132.4 | **131.5** |
-| Rank 5 · 24 | **61016** | 61351 | 62647 | 1057 | 1055 | **1047** |
+| Matrix · 16 | **1.99** | 3.16 | 2.52 | **29.83** | 32.40 | 31.20 |
+| Matrix · 64 | **34.92** | 35.84 | 35.48 | **40.72** | 42.90 | 42.14 |
+| Matrix · 256 | 1899 | **1880** | 1886 | **66.01** | 69.72 | 67.04 |
+| Matrix · 1024 | 90073 | 89998 | **87973** | 1751 | 1755 | **1653** |
+| MPS · 16 | **4.41** | 5.92 | 5.35 | **29.81** | 32.72 | 32.03 |
+| MPS · 64 | **117.3** | 123.0 | 121.5 | **40.64** | 42.99 | 42.34 |
+| MPS · 256 | 6614 | 6618 | **6600** | **138.2** | 140.4 | 139.6 |
+| MPS · 512 | **42756** | 42947 | 44625 | **898.7** | 902.1 | 898.9 |
+| Rank 4 · 4 | **2.04** | 3.65 | 2.85 | **28.74** | 31.11 | 29.95 |
+| Rank 4 · 8 | **34.00** | 38.17 | 36.68 | **39.49** | 41.92 | 40.78 |
+| Rank 4 · 16 | 1536 | **1502** | 1536 | **64.56** | 67.52 | 66.08 |
+| Rank 4 · 32 | 90289 | 90252 | **90218** | 1633 | **1630** | 1634 |
+| Rank 5 · 4 | **4.47** | 6.30 | 5.33 | **28.86** | 31.66 | 31.04 |
+| Rank 5 · 8 | **120.0** | 123.4 | 128.4 | **38.81** | 42.16 | 40.65 |
+| Rank 5 · 16 | 5873 | 5881 | **5851** | **125.9** | 129.5 | 128.0 |
+| Rank 5 · 24 | 61575 | **61560** | 61606 | **984.1** | 994.2 | 1029 |
 
 </details>
 
@@ -108,18 +105,18 @@ can vary across runs.
 
 | Contraction · size | CPU FST | CPU IT | CPU TK | GPU FST | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| MPS · 16 · interleaved | 10.97 | 10.36 | **7.79** | 53.01 | 48.14 | **43.99** |
-| MPS · 64 · interleaved | 192.0 | 169.9 | **159.6** | 61.41 | 57.18 | **52.88** |
-| MPS · 256 · interleaved | 7436 | 6933 | **6420** | 150.1 | 148.0 | **141.9** |
-| MPS · 512 · interleaved | 51678 | 52473 | **45355** | **865.4** | 877.0 | 871.0 |
-| Rank 4 · 4 · interleaved | 7.25 | 7.21 | **4.21** | 52.39 | 48.64 | **42.88** |
-| Rank 4 · 8 · interleaved | 65.43 | 57.18 | **53.16** | 60.31 | 57.33 | **52.64** |
-| Rank 4 · 16 · interleaved | 1890 | 1889 | **1843** | 90.14 | 82.63 | **79.12** |
-| Rank 4 · 32 · interleaved | 95187 | 97140 | **88538** | **1581** | 1621 | 1603 |
-| Rank 5 · 4 · interleaved | 11.30 | 12.33 | **8.22** | 55.44 | 51.46 | **46.88** |
-| Rank 5 · 8 · interleaved | 171.3 | 170.2 | **160.8** | 62.50 | 58.27 | **53.53** |
-| Rank 5 · 16 · interleaved | 6795 | 6876 | **6319** | 143.3 | 138.3 | **133.0** |
-| Rank 5 · 24 · interleaved | 68232 | 70029 | **62561** | **947.9** | 965.4 | 971.3 |
+| MPS · 16 · interleaved | 9.82 | 10.62 | **7.81** | 48.06 | 47.12 | **43.44** |
+| MPS · 64 · interleaved | 171.4 | 166.7 | **159.7** | 56.22 | 55.97 | **51.82** |
+| MPS · 256 · interleaved | 6869 | 6929 | **6357** | 144.7 | 146.5 | **140.3** |
+| MPS · 512 · interleaved | 48341 | 49879 | **46382** | 858.4 | 860.7 | **856.2** |
+| Rank 4 · 4 · interleaved | 6.50 | 7.04 | **3.94** | 46.84 | 46.55 | **42.02** |
+| Rank 4 · 8 · interleaved | 64.72 | 62.99 | **55.18** | 56.26 | 56.73 | **51.35** |
+| Rank 4 · 16 · interleaved | **1616** | 1819 | 1888 | 84.09 | 81.24 | **77.86** |
+| Rank 4 · 32 · interleaved | **92760** | 102621 | 93261 | **1568** | 1586 | 1574 |
+| Rank 5 · 4 · interleaved | 11.24 | 12.20 | **8.57** | 52.10 | 50.89 | **46.97** |
+| Rank 5 · 8 · interleaved | 167.6 | 173.9 | **162.2** | 61.86 | 58.65 | **54.62** |
+| Rank 5 · 16 · interleaved | **6604** | 6911 | 6611 | 141.9 | 138.0 | **132.1** |
+| Rank 5 · 24 · interleaved | 65666 | 68393 | **64892** | 961.6 | **958.6** | 977.5 |
 
 </details>
 
@@ -128,21 +125,22 @@ can vary across runs.
 
 | Contraction · size | CPU FST | CPU IT | CPU TK | GPU FST | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| U(1) matrix · 512 · 2 sectors | 3054 | 3412 | **2992** | **104.9** | 119.9 | 105.2 |
-| U(1) matrix · 512 · 4 sectors | 837.7 | 1008 | **816.9** | **92.95** | 118.8 | 103.3 |
-| U(1) matrix · 512 · 8 sectors | 263.0 | 359.9 | **254.9** | **36.54** | 191.2 | 174.9 |
-| U(1) matrix · 512 · 16 sectors | 108.2 | 165.6 | **97.32** | **33.09** | 302.8 | 267.0 |
-| U(1) matrix · 512 · 32 sectors | 49.88 | 99.88 | **44.15** | **33.54** | 557.4 | 500.5 |
-| U(1) rank 4 · 8 · 4 sectors | 18.95 | 116.9 | **7.18** | **67.68** | 2274 | 140.5 |
-| U(1) rank 4 · 16 · 4 sectors | 164.0 | 268.6 | **87.78** | **77.60** | 2266 | 156.4 |
-| U(1) rank 4 · 24 · 4 sectors | 1110 | 1059 | **642.9** | **198.6** | 2395 | 212.6 |
-| U(1) rank 4 · 32 · 4 sectors | 4944 | 4458 | **3355** | **226.4** | 3015 | 232.5 |
+| U(1) matrix · 512 · 2 sectors | 3122 | 3441 | **3070** | **112.3** | 129.4 | 113.3 |
+| U(1) matrix · 512 · 4 sectors | 832.7 | 1006 | **829.0** | **97.56** | 120.7 | 103.0 |
+| U(1) matrix · 512 · 8 sectors | 264.2 | 354.4 | **256.2** | **39.45** | 208.4 | 193.3 |
+| U(1) matrix · 512 · 16 sectors | 100.2 | 165.1 | **96.33** | **33.69** | 303.4 | 271.8 |
+| U(1) matrix · 512 · 32 sectors | 50.34 | 104.9 | **44.79** | **35.72** | 567.6 | 504.3 |
+| U(1) rank 4 · 8 · 4 sectors | 8.39 | 119.8 | **7.07** | **47.77** | 2276 | 143.9 |
+| U(1) rank 4 · 16 · 4 sectors | 89.05 | 262.0 | **83.92** | **56.89** | 2307 | 157.1 |
+| U(1) rank 4 · 24 · 4 sectors | 656.8 | 1063 | **646.5** | **179.4** | 2421 | 210.3 |
+| U(1) rank 4 · 32 · 4 sectors | 3385 | 4479 | **3355** | **196.8** | 3037 | 228.9 |
 
 </details>
 
 [Shapes, methodology and reproduction](benchmarks/README.md) ·
-[Raw CPU and GPU samples](benchmarks/results/popeye.csv) ·
-[Apple M5 Max CPU run](benchmarks/README.md#independent-apple-m5-max-run)
+[Raw CPU and GPU samples](benchmarks/results/popeye-0.1.1.csv) ·
+[v0.1.0 baseline](benchmarks/results/popeye.csv) ·
+[Apple M5 Max version comparison](benchmarks/comparison.md)
 
 ## Getting started
 
@@ -227,6 +225,9 @@ In an environment containing both packages, run `test/itensors.jl` with
 and without the argument `first` to check both import orders. With the
 benchmark environment instantiated, run
 `julia --project=benchmarks test/backends.jl` to check all three backends.
+On a CUDA device, use `julia --project=benchmarks/gpu test/gpu_backends.jl`
+to check storage, products including scalar outputs, QR, SVD and U(1)
+blocks in single and double precision with scalar indexing disabled.
 
 ## Origins
 

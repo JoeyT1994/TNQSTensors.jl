@@ -82,14 +82,15 @@ For a fresh checkout you can precompile on a CPU node first by running
 Each CSV contains the relative error and all 15 latency samples for every
 library, shape and device.
 
-## Paired CPU and GPU run on Popeye (v0.1.0)
+## Paired CPU and GPU run on Popeye (v0.1.1)
 
 [Comparison tables](../README.md#contraction-benchmarks) ·
-[Raw CPU and GPU samples](results/popeye.csv)
+[Raw CPU and GPU samples](results/popeye-0.1.1.csv) ·
+[v0.1.0 samples](results/popeye.csv)
 
 - Intel Xeon Platinum 8268 at 2.90 GHz, four Julia threads and one OpenBLAS
   thread. NVIDIA Tesla V100S PCIe 32 GB, driver 580.196.11 and CUDA 12.9.
-- Julia 1.12.7, FastSimpleTensors 0.1.0 (FST, commit `4dc43d2`),
+- Julia 1.12.7, FastSimpleTensors 0.1.1 (FST, commit `29e24bb`),
   ITensors 0.9.34 (IT), TensorKit 0.17.5 (TK), NDTensors 0.4.35,
   TensorOperations 5.8.6 and CUDA.jl 6.6.0.
 - The nine examples at the top of the README use dimension 256 for matrix
@@ -98,10 +99,54 @@ library, shape and device.
 - All 222 results passed the reference check. The largest relative error
   was below `4e-16` on CPU and `1.2e-15` on GPU.
 - For each result, divide the gap between the 4th and 12th sorted samples
-  by the median. The median of those ratios was 8.3% on CPU and 4.2% on
+  by the median. The median of those ratios was 7.45% on CPU and 4.27% on
   GPU. The raw samples show the variation in individual cases.
 - Popeye's Julia module is a cluster build. CUDA.jl issued a warning
   about the unofficial Julia build during this run.
+
+## Large interleaved contractions
+
+The shared legs sit between free legs, so the inputs need reordering
+before matrix multiplication. A separate diagnostic on Popeye measured
+11.16 ms to reorder both rank-4 inputs at dimension 32 with fresh CPU
+buffers and 5.76 ms with preallocated buffers. The corresponding V100S
+measurements were 85 and 82 µs. These are isolated copy timings.
+
+FST now borrows two task-local CPU buffers for dense BLAS operands of
+at least 1 MiB. Every call repacks the current values and allocates a
+fresh result. A garbage collection can reclaim the buffers between
+calls. Large contiguous runs use Julia threads when each worker can
+handle at least 2 MiB. The GPU packing path is unchanged.
+
+The [focused comparison](interleaved.jl) alternated the previous
+implementation (`ba0069b`) and the new implementation in the same
+process on the Xeon above. Timings are medians of 16 complete calls
+per implementation with the usual cache lifetime. Allocations are
+for one additional call with a warm workspace, including the result.
+The [three-library suite](../README.md#contraction-benchmarks) uses
+a separate timing loop. [Focused results](results/interleaved.csv)
+
+| Interleaved case | Before (ms) | After (ms) | Time saved | Before (MiB) | After (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| MPS · 256 | 8.23 | 6.89 | 16.4% | 8.00 | 4.00 |
+| MPS · 512 | 51.84 | 49.81 | 3.9% | 32.00 | 16.01 |
+| Rank 4 · 16 | 1.81 | 1.60 | 11.2% | 3.00 | 1.00 |
+| Rank 4 · 32 | 97.76 | 91.00 | 6.9% | 48.00 | 16.01 |
+| Rank 5 · 16 | 6.81 | 6.44 | 5.5% | 8.00 | 4.00 |
+| Rank 5 · 24 | 67.45 | 64.70 | 4.1% | 40.50 | 20.26 |
+
+On the Apple M5 Max the changes in the three largest interleaved
+cases were below 1% relative to v0.1.0 in the [full suite](comparison.md).
+The clearest benefit there was lower allocation volume.
+
+To repeat the focused comparison, instantiate the CPU environment as
+above and run from the repository root.
+
+```sh
+old=$(mktemp -d)
+git archive ba0069b src | tar -xf - -C "$old"
+OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=benchmarks -t 4 benchmarks/interleaved.jl "$old"
+```
 
 ## Independent Apple M5 Max run
 
