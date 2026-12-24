@@ -48,6 +48,32 @@ end
         end
     end
 
+    @testset "Large interleaved contractions" begin
+        # Uneven run counts force workers to start partway through a block.
+        for (dims, p) in (([33, 25, 23, 29], [1, 3, 2, 4]),
+                          ([17, 19, 23, 13, 3], [1, 3, 5, 2, 4]))
+            src = randn(ComplexF64, prod(dims))
+            @test permute(src, dims, p) == vec(permutedims(reshape(src, dims...), p))
+        end
+        TI.with_kernel_workspace() do
+            for (n, T) in ((181, ComplexF64), (259, Float64), (183, ComplexF64))
+                i, j, k, l, m = Index.((n, 2, n, 2, n))
+                a = TI.random_tensor(T, [i, k, j])
+                b = TI.random_tensor(T, [l, k, m])
+                left = reshape(permutedims(TI.array(a), (1, 3, 2)), 2n, n)
+                right = reshape(permutedims(TI.array(b), (2, 1, 3)), n, 2n)
+                expected = left * right
+                first_result = a * b
+                a.data .*= 2
+                b.data .*= -1
+                @test (a * b).data ≈ -2 .* vec(expected)
+                @test first_result.data ≈ vec(expected)
+                jobs = [Threads.@spawn(a * b) for _ in 1:2]
+                @test all(t -> fetch(t).data ≈ -2 .* vec(expected), jobs)
+            end
+        end
+    end
+
     @testset "Contraction" begin
         for _ in 1:100
             pool = [Index(rand(1:4)) for _ in 1:6]

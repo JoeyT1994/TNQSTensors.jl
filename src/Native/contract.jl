@@ -26,14 +26,22 @@ end
 
 permute(src::Vector, dims, p) = permute!(similar(src), src, dims, p)
 
+# Give each worker at least 2 MiB of output to amortize task scheduling.
+const RUN_CHUNK_BYTES = 2 * 1024^2
+function run_workers(dst)
+    return min(Threads.nthreads(), sizeof(dst) ÷ RUN_CHUNK_BYTES)
+end
+
 # On the CPU, with the rank a run-time value: legs that stay adjacent are fused, and the loop runs
 # over blocks spanned by the leading output leg and the leg with unit stride in the input.
 function permute!(dst::Vector{T}, src::Vector{T}, dims::Vector{Int}, p::Vector{Int}) where {T}
     length(dst) == length(src) == prod(dims; init = 1) || throw(DimensionMismatch("Wrong number of entries."))
     swap = adjacent_swap(dims, p)
-    # The general run copier already streams long contiguous ranges at
-    # memory bandwidth. Tiling those ranges disrupts prefetching.
-    !isnothing(swap) && first(swap) < 32 && return swap_groups!(dst, src, swap...)
+    # Stream long runs and large copies. A swap with no leading run
+    # still needs the tiled transpose or short-stride kernel.
+    if !isnothing(swap) && first(swap) < 32 && (first(swap) == 1 || run_workers(dst) < 2)
+        return swap_groups!(dst, src, swap...)
+    end
     strides = cumprod([1; dims])
     ds, ss = Int[], Int[]       # dimensions and input strides of the fused output legs
     for i in p
@@ -102,10 +110,31 @@ end
 
 # The leading output leg is contiguous in the input too: copy runs.
 function permute_runs!(dst, src, ds, ss)
+    runs = length(dst) ÷ ds[1]
+    parts = min(run_workers(dst), runs)
+    if parts < 2
+        copy_runs!(dst, src, ds, ss, 0, runs)
+    else
+        TI.threaded_slices(parts) do j
+            copy_runs!(dst, src, ds, ss, (j-1)*runs ÷ parts, j*runs ÷ parts)
+        end
+    end
+    return dst
+end
+
+# Each worker owns a contiguous range of output runs. Decode its initial
+# input offset just once, then advance the mixed-radix counter as usual.
+function copy_runs!(dst, src, ds, ss, start, stop)
     n = ds[1]
     counter = zeros(Int, length(ds))
     offset = 0
-    for o in 0:n:(length(dst) - 1)
+    r = start
+    for k in 2:length(ds)
+        r == 0 && break
+        r, counter[k] = divrem(r, ds[k])
+        offset += ss[k] * counter[k]
+    end
+    for o in (start*n):n:(stop*n - 1)
         copy_run!(dst, o, src, offset, n)
         k = 2
         @inbounds while k <= length(ds)
@@ -162,14 +191,35 @@ isrun(p, first) = all(k -> @inbounds(p[k] == first + k - 1), eachindex(p))
 
 # One operand as a matrix with its contracted legs `c` on one side and the free legs `f` on the
 # other. Returns the data and whether the contracted legs come first. Copies only if they must move.
-function operand(data, legs, c, f)
+function operand(data, legs, c, f, slot)
     n = length(c)
     isrun(c, 1) && isrun(f, n + 1) && return data, true
     isrun(f, 1) && isrun(c, length(f) + 1) && return data, false
     first_side = !isempty(c) && c[1] == 1       # keep the leading leg in place
-    return permute(data, leg_dims(legs), first_side ? [c; f] : [f; c]), first_side
+    p = first_side ? [c; f] : [f; c]
+    dims = leg_dims(legs)
+    if data isa Vector{<:LinearAlgebra.BlasFloat} && sizeof(data) >= 1024^2
+        return pack_large(data, dims, p, slot), first_side
+    end
+    return permute(data, dims, p), first_side
 end
 needs_copy(c, f) = !((isrun(c, 1) && isrun(f, length(c) + 1)) || (isrun(f, 1) && isrun(c, length(f) + 1)))
+
+# Only dense CPU operands can borrow this storage. Repack on every call, and
+# never return either scratch array as a result. Outside an explicit workspace
+# the task holds only a weak reference, so a GC can reclaim both buffers.
+function pack_large(src::Vector{T}, dims, p, slot) where {T}
+    dst = TI.with_kernel_workspace() do
+        pool = TI.kernel_workspace()
+        key = (:dense_pack, slot)
+        buf = get(pool, key, nothing)
+        if !(buf isa Vector{T}) || length(buf) != length(src)
+            buf = pool[key] = similar(src)
+        end
+        return buf::Vector{T}
+    end
+    return permute!(dst, src, dims, p)
+end
 
 # The places of the contracted (c) and free (f) legs of two tensors
 function match_legs(as::Vector{Index}, bs::Vector{Index})
@@ -245,8 +295,8 @@ function dense_product(x::AbstractVector{T}, as, y::AbstractVector{S}, bs) where
             ca, cb = ca[order], cb[order]
         end
     end
-    A, a_first = operand(x, as, ca, fa)
-    B, b_first = operand(y, bs, cb, fb)
+    A, a_first = operand(x, as, ca, fa, 1)
+    B, b_first = operand(y, bs, cb, fb, 2)
     legs = Index[as[fa]; bs[fb]]
     n = prod(k -> as[k].dim, ca; init = 1)
     R = promote_type(T, S)
