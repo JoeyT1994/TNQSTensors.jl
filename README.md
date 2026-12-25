@@ -37,7 +37,36 @@ exception. Child tasks inherit the override on Julia 1.11 and later.
 
 ## Contraction benchmarks
 
-### Paired CPU and GPU measurements (v0.1.1)
+### Small interleaved contractions
+
+When shared legs sit between free legs, FST reuses CPU buffers for the
+index order and input data. Small GPU products use one kernel that reads
+the original strides. Both paths take arbitrary leg orders and sizes.
+
+Here are the median **CPU times in microseconds** for the six smallest
+interleaved cases in the standard suite. Lower is better. Each Xeon
+median uses 15 calls. The Apple column pair uses a longer 180-call
+repeat because the original 15-call run was noisy.
+
+| Contraction | Xeon FST | Xeon TensorKit | M5 Max FST | M5 Max TensorKit |
+| --- | ---: | ---: | ---: | ---: |
+| MPS · 16 | 6.19 | 7.44 | 3.79 | 5.46 |
+| MPS · 64 | 146.59 | 155.09 | 195.33 | 198.50 |
+| Rank 4 · 4 | 3.35 | 4.17 | 1.42 | 3.08 |
+| Rank 4 · 8 | 47.95 | 56.45 | 45.92 | 48.46 |
+| Rank 5 · 4 | 7.79 | 8.49 | 4.17 | 5.75 |
+| Rank 5 · 8 | 141.68 | 157.26 | 196.25 | 199.21 |
+
+FST had the lower median in all six Xeon cases. The MPS · 64 result
+on Apple changed order between runs, so treat that one as a close call.
+In a [separate sweep of 48 irregular patterns](benchmarks/README.md#small-interleaved-contractions)
+on the M5 Max, FST had a lower median in all 48. The median ratio of
+TensorKit time to FST time was 1.57×.
+
+### Earlier paired CPU and GPU measurements
+
+The following tables use commit `29e24bb`, before the small-product
+changes above.
 
 We timed 37 pairwise contractions in **FastSimpleTensors** (FST),
 **ITensors** (IT) and **TensorKit** (TK) using identical `ComplexF64`

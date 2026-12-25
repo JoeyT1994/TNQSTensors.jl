@@ -82,9 +82,71 @@ For a fresh checkout you can precompile on a CPU node first by running
 Each CSV contains the relative error and all 15 latency samples for every
 library, shape and device.
 
+## Small interleaved contractions
+
+FST commit `44837d6` reuses two input buffers and the vectors that
+describe a dense CPU product. This applies when both inputs use the
+same BLAS element type and ordinary Julia vectors. Every call matches
+the labels again and copies the current entries into the required order.
+The buffers belong to the task's kernel workspace. Output data and
+labels remain independent across calls.
+
+On CUDA a single thread computes each output entry directly from the
+input strides. This path applies to products that need reordering, with
+the same BLAS element type on both sides and at most six axes per
+group (left, shared, right). For matrix dimensions `(m,n) × (n,k)` the
+limits are `n ≤ 128`, `m*k ≤ 32768` and `m*n*k ≤ 2^20`. Other products
+keep the existing matrix multiplication path. The implementation has no
+branches for a particular network, tensor rank or benchmark family.
+
+### What was measured
+
+The [six-case table](../README.md#small-interleaved-contractions) covers
+the standard interleaved cases with at most 2²⁰ multiply-adds. The Xeon
+times come from the three-library suite on Popeye with four Julia threads
+and one OpenBLAS thread. The Apple runs used the same thread counts,
+Julia 1.12.7, ITensors 0.9.32 and TensorKit 0.17.2.
+
+The first [Apple run](results/m5-max-small.csv) favored FST in five of
+six cases. At MPS bond dimension 64 the medians were 248.38 µs for FST
+and 211.96 µs for TensorKit. Individual FST samples ranged from 174 to
+660 µs. The [repeat](repeat_small.jl) shuffled the order of all six cases
+in six passes, warming up and rotating the three packages for 30 calls
+per pass. Pooling [all 180 samples](results/m5-max-repeats.csv) per case
+gave 195.33 and 198.50 µs respectively.
+
+### Irregular patterns
+
+[The separate pattern sweep](patterns.jl) generates six examples for
+each of eight combinations of free and contracted leg counts. It varies
+dimensions independently, randomizes both orders, and requires at least
+one input with interleaved legs. The inputs have ranks 3 through 6 and
+one to three shared axes. Each case uses the same seeded `ComplexF64`
+entries and physical order for both libraries. TensorKit gets precomputed
+index groups via `TensorOperations.tensorcontract`. FST matches labels
+inside the timer.
+
+Each case has four warm-ups and 30 timed products per library, alternating
+which library goes first. The reference is the dense CPU matrix product
+before moving the axes. All [96 Apple results](results/m5-max-patterns.csv)
+had relative error below 6e-16. The median across the 48 ratios of
+TensorKit time to FST time was 1.57×, with a range of 1.05× to 3.62×.
+These are timings for repeated products with the same shape. Changing
+the shape can require new buffers.
+
+Run the following after instantiating the relevant environment. The
+last two commands require a CUDA device.
+
+```sh
+OPENBLAS_NUM_THREADS=1 julia --project=benchmarks -t 4 benchmarks/repeat_small.jl cpu repeats.csv
+OPENBLAS_NUM_THREADS=1 julia --project=benchmarks -t 4 benchmarks/patterns.jl cpu patterns.csv
+OPENBLAS_NUM_THREADS=1 julia --project=benchmarks/gpu -t 4 benchmarks/patterns.jl both paired-patterns.csv
+julia --project=benchmarks/gpu test/interleaved.jl gpu
+```
+
 ## Paired CPU and GPU run on Popeye (v0.1.1)
 
-[Comparison tables](../README.md#contraction-benchmarks) ·
+[Comparison tables](../README.md#earlier-paired-cpu-and-gpu-measurements) ·
 [Raw CPU and GPU samples](results/popeye-0.1.1.csv) ·
 [v0.1.0 samples](results/popeye.csv)
 
@@ -93,7 +155,7 @@ library, shape and device.
 - Julia 1.12.7, FastSimpleTensors 0.1.1 (FST, commit `29e24bb`),
   ITensors 0.9.34 (IT), TensorKit 0.17.5 (TK), NDTensors 0.4.35,
   TensorOperations 5.8.6 and CUDA.jl 6.6.0.
-- The nine examples at the top of the README use dimension 256 for matrix
+- The nine examples in the paired summary use dimension 256 for matrix
   and MPS contractions, 16 for higher ranks and eight sectors for the
   512 × 512 U(1) matrix. Expand the tables below them for all 37 cases.
 - All 222 results passed the reference check. The largest relative error
@@ -112,7 +174,7 @@ before matrix multiplication. A separate diagnostic on Popeye measured
 buffers and 5.76 ms with preallocated buffers. The corresponding V100S
 measurements were 85 and 82 µs. These are isolated copy timings.
 
-FST now borrows two task-local CPU buffers for dense BLAS operands of
+This earlier revision borrowed two task-local CPU buffers for dense BLAS operands of
 at least 1 MiB. Every call repacks the current values and allocates a
 fresh result. A garbage collection can reclaim the buffers between
 calls. Large contiguous runs use Julia threads when each worker can
@@ -123,7 +185,7 @@ implementation (`ba0069b`) and the new implementation in the same
 process on the Xeon above. Timings are medians of 16 complete calls
 per implementation with the usual cache lifetime. Allocations are
 for one additional call with a warm workspace, including the result.
-The [three-library suite](../README.md#contraction-benchmarks) uses
+The [three-library suite](../README.md#earlier-paired-cpu-and-gpu-measurements) uses
 a separate timing loop. [Focused results](results/interleaved.csv)
 
 | Interleaved case | Before (ms) | After (ms) | Time saved | Before (MiB) | After (MiB) |
