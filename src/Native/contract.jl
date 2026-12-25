@@ -189,42 +189,56 @@ end
 # Whether positions `p` are the run starting at `first`.
 isrun(p, first) = all(k -> @inbounds(p[k] == first + k - 1), eachindex(p))
 
+# Two independent packing buffers and reusable host metadata. They never
+# become part of a result. The kernel workspace is task-local and weakly held
+# between calls, so the GC can reclaim it even for long-lived tasks.
+struct DenseScratch{T}
+    positions::NTuple{4, Vector{Int}}
+    permutation::Vector{Int}
+    dims::Vector{Int}
+    buffers::Vector{Vector{T}}
+end
+dense_scratch(x, y) = nothing
+function dense_scratch(::Vector{T}, ::Vector{T}) where {T <: LinearAlgebra.BlasFloat}
+    return TI.with_kernel_workspace() do
+        pool = TI.kernel_workspace()
+        scratch = get(pool, :dense_pack, nothing)
+        if !(scratch isa DenseScratch{T})
+            scratch = pool[:dense_pack] = DenseScratch(ntuple(_ -> Int[], 4), Int[], Int[], [T[], T[]])
+        end
+        return scratch::DenseScratch{T}
+    end
+end
+
 # One operand as a matrix with its contracted legs `c` on one side and the free legs `f` on the
 # other. Returns the data and whether the contracted legs come first. Copies only if they must move.
-function operand(data, legs, c, f, slot)
+function operand(data, legs, c, f, slot, scratch)
     n = length(c)
     isrun(c, 1) && isrun(f, n + 1) && return data, true
     isrun(f, 1) && isrun(c, length(f) + 1) && return data, false
     first_side = !isempty(c) && c[1] == 1       # keep the leading leg in place
-    p = first_side ? [c; f] : [f; c]
-    dims = leg_dims(legs)
-    if data isa Vector{<:LinearAlgebra.BlasFloat} && sizeof(data) >= 1024^2
-        return pack_large(data, dims, p, slot), first_side
+    left, right = first_side ? (c, f) : (f, c)
+    if isnothing(scratch)
+        return permute(data, leg_dims(legs), [left; right]), first_side
     end
-    return permute(data, dims, p), first_side
+    p = resize!(scratch.permutation, length(legs))
+    copyto!(p, 1, left, 1, length(left))
+    copyto!(p, length(left)+1, right, 1, length(right))
+    dims = resize!(scratch.dims, length(legs))
+    for i in eachindex(legs)
+        dims[i] = legs[i].dim
+    end
+    dst = scratch.buffers[slot]
+    if length(dst) != length(data)
+        dst = scratch.buffers[slot] = similar(data)
+    end
+    return permute!(dst, data, dims, p), first_side
 end
 needs_copy(c, f) = !((isrun(c, 1) && isrun(f, length(c) + 1)) || (isrun(f, 1) && isrun(c, length(f) + 1)))
 
-# Only dense CPU operands can borrow this storage. Repack on every call, and
-# never return either scratch array as a result. Outside an explicit workspace
-# the task holds only a weak reference, so a GC can reclaim both buffers.
-function pack_large(src::Vector{T}, dims, p, slot) where {T}
-    dst = TI.with_kernel_workspace() do
-        pool = TI.kernel_workspace()
-        key = (:dense_pack, slot)
-        buf = get(pool, key, nothing)
-        if !(buf isa Vector{T}) || length(buf) != length(src)
-            buf = pool[key] = similar(src)
-        end
-        return buf::Vector{T}
-    end
-    return permute!(dst, src, dims, p)
-end
-
 # The places of the contracted (c) and free (f) legs of two tensors
-function match_legs(as::Vector{Index}, bs::Vector{Index})
-    ca, cb = Int[], Int[]
-    fa, fb = Int[], Int[]
+function match_legs(as::Vector{Index}, bs::Vector{Index}, scratch = nothing)
+    ca, fa, cb, fb = isnothing(scratch) ? ntuple(_ -> Int[], 4) : map(empty!, scratch.positions)
     for (k, i) in enumerate(as)
         m = findfirst(==(i), bs)
         isnothing(m) ? push!(fa, k) : (push!(ca, k); push!(cb, m))
@@ -269,6 +283,8 @@ function grouped_legs(as, bs)
     return n
 end
 
+include("direct.jl")
+
 # Specialize once on storage, independent of rank and leg sizes.
 function dense_product(x::AbstractVector{T}, as, y::AbstractVector{S}, bs) where {T, S}
     q = grouped_legs(as, bs)
@@ -285,22 +301,40 @@ function dense_product(x::AbstractVector{T}, as, y::AbstractVector{S}, bs) where
         data = multiply(in_type(R, x), false, in_type(R, y), true, length(x) ÷ n, n, length(y) ÷ n)
         return Tensor(data, legs, nothing)
     end
-    ca, fa, cb, fb = match_legs(as, bs)
-    all(k -> as[ca[k]].dim == bs[cb[k]].dim, eachindex(ca)) || throw(DimensionMismatch("Contracted index dimensions differ."))
+    scratch = dense_scratch(x, y)
+    ca, fa, cb, fb = match_legs(as, bs, scratch)
+    n = 1
+    for j in eachindex(ca)
+        d = as[ca[j]].dim
+        d == bs[cb[j]].dim || throw(DimensionMismatch("Contracted index dimensions differ."))
+        n *= d
+    end
+    legs = Vector{Index}(undef, length(fa) + length(fb))
+    for i in eachindex(fa)
+        legs[i] = as[fa[i]]
+    end
+    for i in eachindex(fb)
+        legs[length(fa) + i] = bs[fb[i]]
+    end
+    m, k = length(x) ÷ n, length(y) ÷ n
+    if T === S && T <: LinearAlgebra.BlasFloat && TI.batched_device(x) && TI.batched_device(y) &&
+            use_direct(m, n, k, ca, fa, cb, fb)
+        data = direct_product(x, as, ca, fa, y, bs, cb, fb, m, n, k)
+        return Tensor(data, legs, nothing)
+    end
     if !issorted(cb)
         # The contracted legs can follow the order of either operand: copy the smaller one.
         order = sortperm(cb)
         cost(i, j) = needs_copy(i, fa) * length(x) + needs_copy(j, fb) * length(y)
-        if cost(ca[order], cb[order]) < cost(ca, cb)
-            ca, cb = ca[order], cb[order]
+        alt_a, alt_b = ca[order], cb[order]
+        if cost(alt_a, alt_b) < cost(ca, cb)
+            ca, cb = alt_a, alt_b
         end
     end
-    A, a_first = operand(x, as, ca, fa, 1)
-    B, b_first = operand(y, bs, cb, fb, 2)
-    legs = Index[as[fa]; bs[fb]]
-    n = prod(k -> as[k].dim, ca; init = 1)
+    A, a_first = operand(x, as, ca, fa, 1, scratch)
+    B, b_first = operand(y, bs, cb, fb, 2, scratch)
     R = promote_type(T, S)
-    data = multiply(in_type(R, A), a_first, in_type(R, B), b_first, length(x) ÷ n, n, length(y) ÷ n)
+    data = multiply(in_type(R, A), a_first, in_type(R, B), b_first, m, n, k)
     return Tensor(data, legs, nothing)
 end
 
