@@ -83,6 +83,35 @@ The V100S row and the standard suite used the preceding version, which
 has the same CUDA code. With synchronization after every product,
 the GPU pass took longer than either CPU pass.
 
+### U(1) contractions on CPU
+
+On an **Apple M5 Max** with four Julia threads and one OpenBLAS thread,
+FST had the lowest median time in all nine cases in each of three runs.
+The median TensorKit/FST ratio was **1.92×**. With one Julia thread,
+the median ratio was **1.00×**. The largest gains came from multiplying
+independent charge blocks in parallel.
+
+Times are **microseconds per product**. IT denotes ITensors and TK
+denotes TensorKit. Each one-thread median uses 60 samples. Each
+four-thread median pools 180 samples from three Julia processes.
+The last column compares the four-thread times.
+
+| Contraction · size | Sectors | FST (1) | IT (1) | TK (1) | FST (4) | IT (4) | TK (4) | TK/FST (4) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Matrix · 512 | 2 | 5268 | 5346 | 5261 | 2732 | 5299 | 5245 | 1.92× |
+| Matrix · 512 | 4 | 1329 | 1353 | 1332 | 455.5 | 1356 | 1330 | 2.92× |
+| Matrix · 512 | 8 | 341.9 | 351.6 | 343.1 | 152.8 | 355.4 | 344.6 | 2.26× |
+| Matrix · 512 | 16 | 92.67 | 102.5 | 93.88 | 85.92 | 104.5 | 94.92 | 1.10× |
+| Matrix · 512 | 32 | 28.00 | 41.67 | 30.48 | 28.04 | 42.02 | 30.42 | 1.08× |
+| Rank 4 · 8 | 4 | 3.35 | 42.81 | 3.92 | 3.58 | 44.38 | 4.08 | 1.14× |
+| Rank 4 · 16 | 4 | 94.79 | 148.6 | 95.02 | 84.23 | 151.1 | 96.15 | 1.14× |
+| Rank 4 · 24 | 4 | 1006 | 1138 | 1009 | 526.4 | 1153 | 1011 | 1.92× |
+| Rank 4 · 32 | 4 | 5581 | 5842 | 5573 | 2705 | 5874 | 5588 | 2.07× |
+
+The [benchmark notes and samples](benchmarks/README.md#cpu-charge-blocks)
+cover the grouped layouts measured here. Unequal sector sizes and
+interleaving can change the balance of work across threads.
+
 ### Paired CPU and GPU measurements
 
 We timed 37 pairwise contractions in **FastSimpleTensors** (FST),
@@ -116,8 +145,9 @@ dimension 16, TK led by less than 1% for interleaved rank 4 and rank 5.
 [Reusing CPU buffers](benchmarks/README.md#large-interleaved-contractions)
 cut warm allocations for rank 4 at dimension 32 from 48 to 16 MiB.
 
-TK had the lowest CPU median and FST had the lowest GPU median in all
-nine U(1) cases. With 32 sectors, FST took 34.68 µs on the GPU, IT took
+This paired run predates the [CPU charge-block changes](#u1-contractions-on-cpu).
+On this run TK had the lowest CPU median and FST had the lowest GPU
+median in all nine U(1) cases. With 32 sectors, FST took 34.68 µs on the GPU, IT took
 525.4 µs and TK took 469.3 µs. Small differences can vary across runs.
 
 <details>

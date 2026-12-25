@@ -204,6 +204,45 @@ OPENBLAS_NUM_THREADS=1 julia --project=benchmarks/gpu -t 4 benchmarks/patterns.j
 julia --project=benchmarks/gpu test/interleaved.jl gpu
 ```
 
+## CPU charge blocks
+
+The [U(1) table](../README.md#u1-contractions-on-cpu) uses the same nine
+grouped problems, inputs, numerical checks and rotating execution order
+as the full suite. The `--u1` option takes 60 timed samples per case and
+library. Each library goes first 20 times. Every input and output uses
+native block-sparse storage. The largest relative error among the 108
+checked products was below 5e-16.
+
+The Apple M5 Max runs used Julia 1.12.7, FST `2cba611`, ITensors 0.9.32
+and TensorKit 0.17.2. All libraries ran in the same process for each
+comparison, with one OpenBLAS thread. The table gives medians for
+[one Julia thread](results/m5-max-u1-1t.csv) and pooled medians for
+four Julia threads across [run 1](results/m5-max-u1-4t.csv),
+[run 2](results/m5-max-u1-4t-r2.csv) and [run 3](results/m5-max-u1-4t-r3.csv).
+Ratios use unrounded times, with equal weight for each case. With one
+Julia thread, FST and TensorKit differed by less than 2% in seven cases.
+
+FST matches the current labels on every call. For grouped inputs it
+reuses the layout and fusion plans for a given pair of input layouts
+and number of shared indices. It computes a new result each time.
+After fusion, each matching charge contributes one matrix product.
+Missing input charges give zero output blocks. The native CPU path
+assigns the largest products first and reverses the assignment on
+alternate passes so one worker does not get all the large products.
+Small products and calls with multithreaded BLAS stay on the calling
+Julia task. FST leaves the process-wide BLAS settings unchanged.
+
+To reproduce the measurements, instantiate the CPU benchmark environment
+above and run from the repository root.
+
+```sh
+OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=benchmarks -t 1 benchmarks/run.jl cpu u1-1t.csv --u1
+for run in 1 2 3; do
+    OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=benchmarks -t 4 benchmarks/run.jl cpu "u1-4t-$run.csv" --u1
+done
+julia --startup-file=no benchmarks/report.jl u1-4t-1.csv
+```
+
 ## Paired CPU and GPU run on Popeye (v0.1.1)
 
 [Comparison tables](../README.md#paired-cpu-and-gpu-measurements) ·
