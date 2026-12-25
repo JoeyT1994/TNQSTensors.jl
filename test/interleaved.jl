@@ -25,7 +25,9 @@ function check(rng, l, s, r, T, U, pa, pb)
     # Independent matrix reference. The free legs of each input keep their
     # relative order, which may differ from the canonical order of A * B.
     order = [filter(<=(length(i)), pa); filter(>(length(j)), pb) .- length(j) .+ length(i)]
-    expected = vec(permutedims(reshape(A * B, l..., r...), order))
+    # A full contraction has no axes to permute. Julia 1.10 errors on permutedims of a 0-D array.
+    product = A * B
+    expected = isempty(order) ? vec(product) : vec(permutedims(reshape(product, l..., r...), order))
     out = a * b
     @test out.legs == [i; k][order]
     @test eltype(out) == promote_type(T,U)
@@ -51,6 +53,8 @@ end
             end
         end
     end
+    # Fully contract two complex tensors with opposite leg order.
+    check(rng, Int[], [2,3], Int[], ComplexF64, ComplexF64, [1,2], [2,1])
     # Both sides of the work cutoffs, the axis limit, and mixed precision.
     for (l, s, r, U) in (
         ([8,16], [8,8], [16,8], ComplexF64),
