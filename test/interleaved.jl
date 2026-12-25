@@ -63,6 +63,11 @@ end
         pb = [length(s)+1; length(s):-1:1; length(s)+2]
         check(rng, l, s, r, ComplexF64, U, pa, pb)
     end
+    # Exceed the device reduction cutoff. Reversing the two shared
+    # axes lets B remain in its original storage on either side.
+    for pb in ([2,1,3,4], [3,4,2,1])
+        check(rng, [2,3], [3,45], [4,5], ComplexF64, ComplexF64, [1,3,2,4], pb)
+    end
     @test N.use_direct(128,64,128,[2],[1,3],[1],[2])
     @test !N.use_direct(128,65,128,[2],[1,3],[1],[2])
     @test !N.use_direct(256,2,129,[2],[1,3],[1],[2])

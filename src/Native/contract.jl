@@ -200,14 +200,12 @@ struct DenseScratch{T}
 end
 dense_scratch(x, y) = nothing
 function dense_scratch(::Vector{T}, ::Vector{T}) where {T <: LinearAlgebra.BlasFloat}
-    return TI.with_kernel_workspace() do
-        pool = TI.kernel_workspace()
-        scratch = get(pool, :dense_pack, nothing)
-        if !(scratch isa DenseScratch{T})
-            scratch = pool[:dense_pack] = DenseScratch(ntuple(_ -> Int[], 4), Int[], Int[], [T[], T[]])
-        end
-        return scratch::DenseScratch{T}
+    pool = TI.reusable_workspace()
+    scratch = get(pool, :dense_pack, nothing)
+    if !(scratch isa DenseScratch{T})
+        scratch = pool[:dense_pack] = DenseScratch(ntuple(_ -> Int[], 4), Int[], Int[], [T[], T[]])
     end
+    return scratch::DenseScratch{T}
 end
 
 # Keep spare capacity for changing small operands only. A large pack should
@@ -338,13 +336,19 @@ function dense_product(x::AbstractVector{T}, as, y::AbstractVector{S}, bs) where
         data = direct_product(x, as, ca, fa, y, bs, cb, fb, m, n, k)
         return Tensor(data, legs, nothing)
     end
-    if !issorted(cb)
-        # The contracted legs can follow the order of either operand: copy the smaller one.
-        order = sortperm(cb)
-        cost(i, j) = needs_copy(i, fa) * length(x) + needs_copy(j, fb) * length(y)
-        alt_a, alt_b = ca[order], cb[order]
-        if cost(alt_a, alt_b) < cost(ca, cb)
-            ca, cb = alt_a, alt_b
+    # The shared axes currently follow A. Following B instead always
+    # requires packing A, and only helps if B then needs no packing.
+    if !issorted(cb) && (needs_copy(ca, fa) || length(y) > length(x))
+        if isrun(fb, 1) || isrun(fb, length(cb) + 1)
+            # The shared positions in B form a consecutive range. Use
+            # them directly as the inverse permutation of A's positions.
+            offset = isrun(fb, 1) ? length(fb) : 0
+            tmp = isnothing(scratch) ? similar(ca) : resize!(scratch.permutation, length(ca))
+            for i in eachindex(cb)
+                tmp[cb[i] - offset] = ca[i]
+                cb[i] = i + offset
+            end
+            copyto!(ca, tmp)
         end
     end
     A, a_first = operand(x, as, ca, fa, 1, scratch)

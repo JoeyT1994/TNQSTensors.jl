@@ -330,6 +330,19 @@ are (s′, s) operators on site legs `s ∈ sinds` (empty for the norm).
 """
 fused_norm_scalar(ψ, sinds, incoming, ops) = nothing
 
+# Use the current task's buffers without opening a nested scope. Keep the
+# last workspace weakly reachable between calls, even for long-lived tasks.
+function reusable_workspace(tls = task_local_storage())
+    active = get(tls, :tnqs_kernel_workspace, nothing)
+    isnothing(active) || return active
+    ref = get(tls, :tnqs_kernel_workspace_last, nothing)
+    last = isnothing(ref) ? nothing : ref.value
+    isnothing(last) || return last
+    workspace = Dict{Any, Any}()
+    tls[:tnqs_kernel_workspace_last] = WeakRef(workspace)
+    return workspace
+end
+
 """
     with_kernel_workspace(f)
 
@@ -341,10 +354,7 @@ outermost workspace.
 function with_kernel_workspace(f)
     tls = task_local_storage()
     haskey(tls, :tnqs_kernel_workspace) && return f()
-    last = get(tls, :tnqs_kernel_workspace_last, WeakRef()).value
-    workspace = last === nothing ? Dict{Any, Any}() : last
-    tls[:tnqs_kernel_workspace_last] = WeakRef(workspace)
-    return task_local_storage(f, :tnqs_kernel_workspace, workspace)
+    return task_local_storage(f, :tnqs_kernel_workspace, reusable_workspace(tls))
 end
 
 # The current scope's workspace (a Dict for the backend's kernels to pool buffers in), or nothing.

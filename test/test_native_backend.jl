@@ -90,6 +90,27 @@ end
         end
     end
 
+    @testset "Shared axes in different orders" begin
+        rng = Xoshiro(37)
+        # B keeps the shared axes together on either side, or interleaves
+        # them. Vary which input is cheaper to pack and reuse the scratch.
+        TI.with_kernel_workspace() do
+            pool = TI.kernel_workspace()
+            for (m, n) in ((2, 7), (8, 3)), T in (ComplexF64, Float64)
+                i, j, k, l, r = Index.((m, 2, 3, 4, n))
+                A = randn(rng, Float64, m, 2, 3, 4)
+                B = randn(rng, T, 2, 3, 4, n)
+                ref = reshape(A, m, :) * reshape(B, :, n)
+                for pa in ([1,2,3,4], [2,1,3,4]), pb in ([3,1,2,4], [4,3,1,2], [3,4,1,2])
+                    a = TI.from_array(permutedims(A, pa), [i,j,k,l][pa])
+                    b = TI.from_array(permutedims(B, pb), [j,k,l,r][pb])
+                    @test TI.array(a * b, i, r) ≈ ref
+                end
+            end
+            @test TI.reusable_workspace() === pool
+        end
+    end
+
     @testset "Large interleaved contractions" begin
         # Uneven run counts force workers to start partway through a block.
         for (dims, p) in (([33, 25, 23, 29], [1, 3, 2, 4]),
