@@ -267,8 +267,10 @@ function Base.:*(a::Tensor, b::Tensor)
         backend = TI.tensor_backend()
         backend === :fst && return dense_product(a.data, a.legs, b.data, b.legs)
         ca, fa, cb, fb = match_legs(a.legs, b.legs)
-        all(k -> a.legs[ca[k]].dim == b.legs[cb[k]].dim, eachindex(ca)) ||
-            throw(DimensionMismatch("Contracted index dimensions differ."))
+        for k in eachindex(ca)
+            a.legs[ca[k]].dim == b.legs[cb[k]].dim ||
+                throw(DimensionMismatch("Contracted index dimensions differ."))
+        end
         data = TI.backend_contract(Val(backend), a, b, ca, fa, cb, fb)
         return Tensor(data, Index[a.legs[fa]; b.legs[fb]], nothing)
     end
@@ -610,8 +612,29 @@ function multiply(A::AbstractVector{T}, a_first::Bool, B::AbstractVector{T}, b_f
     return data
 end
 
+# Divide the longer output axis. Each task writes a separate slab and
+# reduces over the entire shared dimension, so no partial sums are needed.
 function matmul!(C::Matrix{T}, ta::Bool, A::Matrix{T}, tb::Bool, B::Matrix{T}) where {T <: LinearAlgebra.BlasFloat}
-    return LinearAlgebra.BLAS.gemm!(ta ? 'T' : 'N', tb ? 'T' : 'N', one(T), A, B, zero(T), C)
+    m, k = size(C)
+    n = size(A, ta ? 1 : 2)
+    # Require enough work and at least 64 rows or columns per task.
+    grain = T <: Complex ? 2^21 : 2^23
+    workers = min(Threads.nthreads(), max(m, k) ÷ 64, length(C) * n ÷ grain)
+    if workers < 2 || LinearAlgebra.BLAS.get_num_threads() != 1
+        return LinearAlgebra.BLAS.gemm!(ta ? 'T' : 'N', tb ? 'T' : 'N', one(T), A, B, zero(T), C)
+    end
+    TI.threaded_slices(workers) do j
+        width = max(m, k)
+        r = ((j-1)*width ÷ workers + 1):(j*width ÷ workers)
+        if m > k
+            x = ta ? view(A, :, r) : view(A, r, :)
+            LinearAlgebra.BLAS.gemm!(ta ? 'T' : 'N', tb ? 'T' : 'N', one(T), x, B, zero(T), view(C, r, :))
+        else
+            y = tb ? view(B, r, :) : view(B, :, r)
+            LinearAlgebra.BLAS.gemm!(ta ? 'T' : 'N', tb ? 'T' : 'N', one(T), A, y, zero(T), view(C, :, r))
+        end
+    end
+    return C
 end
 function matmul!(C, ta::Bool, A, tb::Bool, B)
     ta && tb && return LinearAlgebra.mul!(C, transpose(A), transpose(B))

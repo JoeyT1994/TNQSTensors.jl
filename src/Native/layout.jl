@@ -28,12 +28,15 @@ end
 
 # The tensor as one matrix per charge, from the legs that make up the rows to the others. `charges`
 # holds the charge flowing out of the rows; matrix `k` is sizes[k] and starts after offsets[k].
-struct Fusion
-    charges::Vector{Charge}
-    sizes::Vector{Tuple{Int, Int}}
-    offsets::Vector{Int}
-    copies::Copies
-    products::Dict{Any, Any}        # see `device_products`
+# Fusion and Layout are identity keys in the plan caches. Keep one stable
+# reference per plan, with read-only fields, so looking up a contraction
+# never copies the nested plan records.
+mutable struct Fusion
+    const charges::Vector{Charge}
+    const sizes::Vector{Tuple{Int, Int}}
+    const offsets::Vector{Int}
+    const copies::Copies
+    const products::Dict{Any, Any}        # CPU and device product plans
 end
 Fusion(charges, sizes, offsets, copies) = Fusion(charges, sizes, offsets, copies, Dict())
 
@@ -46,17 +49,17 @@ struct Packing
     leading::Vector{Int}
 end
 
-struct Layout
-    kinds::Vector{LegKind}
-    symmetry::Symmetry
-    blocks::Matrix{Int}         # the sector of each leg (row) in each block (column)
-    offsets::Vector{Int}
-    length::Int
-    packing::Union{Nothing, Packing}
-    fusions::Dict{Tuple{Vector{Int}, Int, Bool}, Fusion}
-    permutations::Dict{Vector{Int}, Copies}
-    signs::Dict{Tuple{Symbol, Vector{Int}}, Copies}
-    expansion::Base.RefValue{Union{Nothing, Copies}}
+mutable struct Layout
+    const kinds::Vector{LegKind}
+    const symmetry::Symmetry
+    const blocks::Matrix{Int}         # the sector of each leg (row) in each block (column)
+    const offsets::Vector{Int}
+    const length::Int
+    const packing::Union{Nothing, Packing}
+    const fusions::Dict{Tuple{Vector{Int}, Int, Bool}, Fusion}
+    const permutations::Dict{Vector{Int}, Copies}
+    const signs::Dict{Tuple{Symbol, Vector{Int}}, Copies}
+    const expansion::Base.RefValue{Union{Nothing, Copies}}
 end
 Layout(kinds, symmetry, blocks, offsets, len, packing = nothing) =
     Layout(kinds, symmetry, blocks, offsets, len, packing, Dict(), Dict(), Dict(), Ref{Union{Nothing, Copies}}(nothing))
@@ -219,10 +222,10 @@ end
 # Forget a layout's plans before there are too many: a new network needs new ones.
 function plan!(f, plans::Dict, key)
     return @lock LAYOUT_LOCK begin
-        get(plans, key) do
-            length(plans) >= MAX_PLANS && empty!(plans)
-            plans[key] = f()
-        end
+        plan = get(plans, key, nothing)
+        isnothing(plan) || return plan
+        length(plans) >= MAX_PLANS && empty!(plans)
+        plans[key] = f()
     end
 end
 

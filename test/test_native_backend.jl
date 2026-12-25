@@ -73,6 +73,23 @@ end
         end
     end
 
+    @testset "Dense products split along either output axis" begin
+        # Uneven slabs, with both storage orders on each side. Complex
+        # products must transpose the input without conjugating it.
+        rng = Xoshiro(145)
+        for T in (Float32, ComplexF64), (m, k) in ((263, 181), (181, 263))
+            n = T <: Real ? 383 : 133
+            A = randn(rng, T, m, n)
+            B = randn(rng, T, n, k)
+            ref = vec(A * B)
+            for ta in (false, true), tb in (false, true)
+                x = vec(ta ? permutedims(A) : A)
+                y = vec(tb ? permutedims(B) : B)
+                @test NB.multiply(x, ta, y, !tb, m, n, k) ≈ ref
+            end
+        end
+    end
+
     @testset "Large interleaved contractions" begin
         # Uneven run counts force workers to start partway through a block.
         for (dims, p) in (([33, 25, 23, 29], [1, 3, 2, 4]),
