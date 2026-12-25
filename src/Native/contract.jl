@@ -210,6 +210,10 @@ function dense_scratch(::Vector{T}, ::Vector{T}) where {T <: LinearAlgebra.BlasF
     end
 end
 
+# Keep spare capacity for changing small operands only. A large pack should
+# release its storage when the next product needs a different size.
+const RESIZE_PACK_BYTES = 2 * 1024^2
+
 # One operand as a matrix with its contracted legs `c` on one side and the free legs `f` on the
 # other. Returns the data and whether the contracted legs come first. Copies only if they must move.
 function operand(data, legs, c, f, slot, scratch)
@@ -230,7 +234,13 @@ function operand(data, legs, c, f, slot, scratch)
     end
     dst = scratch.buffers[slot]
     if length(dst) != length(data)
-        dst = scratch.buffers[slot] = similar(data)
+        # Before Julia 1.11, reshape for BLAS can leave a vector shared
+        # and prevent subsequent resizing.
+        if VERSION >= v"1.11" && max(sizeof(dst), sizeof(data)) <= RESIZE_PACK_BYTES
+            resize!(dst, length(data))
+        else
+            dst = scratch.buffers[slot] = similar(data)
+        end
     end
     return permute!(dst, data, dims, p), first_side
 end

@@ -48,6 +48,31 @@ end
         end
     end
 
+    @testset "Changing both packed operands" begin
+        TI.with_kernel_workspace() do
+            scratch = NB.dense_scratch(Float64[], Float64[])
+            saved = []
+            large = NB.RESIZE_PACK_BYTES ÷ (6 * sizeof(Float64)) + 1
+            for n in (12, 5, 19, 12, large, 5)
+                i, j, k, l, m = Index.((3, 2, n, 4, 2))
+                a = TI.random_tensor(Float64, [i, k, j])
+                b = TI.random_tensor(Float64, [l, k, m])
+                left = reshape(permutedims(TI.array(a), (1, 3, 2)), 6, n)
+                right = reshape(permutedims(TI.array(b), (2, 1, 3)), n, 8)
+                previous = copy(scratch.buffers)
+                changing_large = n == large || length(previous[1]) == 6 * large
+                push!(saved, (a * b, vec(left * right)))
+                @test map(length, scratch.buffers) == [6n, 8n]
+                if changing_large
+                    @test all(previous .!== scratch.buffers)
+                elseif VERSION >= v"1.11"
+                    @test all(previous .=== scratch.buffers)
+                end
+            end
+            @test all(t.data ≈ ref for (t, ref) in saved)
+        end
+    end
+
     @testset "Large interleaved contractions" begin
         # Uneven run counts force workers to start partway through a block.
         for (dims, p) in (([33, 25, 23, 29], [1, 3, 2, 4]),
