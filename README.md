@@ -39,37 +39,51 @@ exception. Child tasks inherit the override on Julia 1.11 and later.
 
 ### Small interleaved contractions
 
-When shared legs sit between free legs, FST reuses CPU buffers for the
-index order and input data. Small GPU products use one kernel that reads
-the original strides. Both paths take arbitrary leg orders and sizes.
+For the six small interleaved products below, FST had lower median
+times than TensorKit (TK) on both the Xeon and the V100S. The median
+of the six TensorKit/FST time ratios was **1.14× on CPU and 1.91× on GPU**.
 
-Here are the median **CPU times in microseconds** for the six smallest
-interleaved cases in the standard suite. Lower is better. Each Xeon
-median uses 15 calls. The Apple column pair uses a longer 180-call
-repeat because the original 15-call run was noisy.
+When shared and free legs are mixed, FST reuses CPU buffers for index
+matching and data movement. For small GPU products a single kernel
+reads the inputs in their original order and writes the result directly.
 
-| Contraction | Xeon FST | Xeon TensorKit | M5 Max FST | M5 Max TensorKit |
-| --- | ---: | ---: | ---: | ---: |
-| MPS · 16 | 6.19 | 7.44 | 3.79 | 5.46 |
-| MPS · 64 | 146.59 | 155.09 | 195.33 | 198.50 |
-| Rank 4 · 4 | 3.35 | 4.17 | 1.42 | 3.08 |
-| Rank 4 · 8 | 47.95 | 56.45 | 45.92 | 48.46 |
-| Rank 5 · 4 | 7.79 | 8.49 | 4.17 | 5.75 |
-| Rank 5 · 8 | 141.68 | 157.26 | 196.25 | 199.21 |
+Times are **microseconds per product**. Lower is better. Xeon and V100S
+results use 15 warmed calls. The M5 Max figures use a [180-call repeat](benchmarks/README.md#what-was-measured).
+At MPS bond dimension 64 the Apple result changed order between runs.
 
-FST had the lower median in all six Xeon cases. The MPS · 64 result
-on Apple changed order between runs, so treat that one as a close call.
-In a [separate sweep of 48 irregular patterns](benchmarks/README.md#small-interleaved-contractions)
-on the M5 Max, FST had a lower median in all 48. The median ratio of
-TensorKit time to FST time was 1.57×. When we [shuffled the layouts
-between calls](benchmarks/README.md#changing-layouts-between-calls),
-FST took 435 µs per 48 products and TensorKit took 521 µs, measured
-as the median of 30 passes.
+| Contraction | Xeon FST | Xeon TK | V100S FST | V100S TK | M5 Max FST | M5 Max TK |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| MPS · 16 | 6.19 | 7.44 | 18.48 | 41.73 | 3.79 | 5.46 |
+| MPS · 64 | 146.59 | 155.09 | 31.43 | 52.12 | 195.33 | 198.50 |
+| Rank 4 · 4 | 3.35 | 4.17 | 18.70 | 40.53 | 1.42 | 3.08 |
+| Rank 4 · 8 | 47.95 | 56.45 | 31.05 | 51.38 | 45.92 | 48.46 |
+| Rank 5 · 4 | 7.79 | 8.49 | 19.55 | 44.87 | 4.17 | 5.75 |
+| Rank 5 · 8 | 141.68 | 157.26 | 33.41 | 54.17 | 196.25 | 199.21 |
 
-### Earlier paired CPU and GPU measurements
+### Changing shapes and index orders
 
-The following tables use commit `29e24bb`, before the small-product
-changes above.
+The [irregular sweep](benchmarks/README.md#irregular-patterns) covers
+48 dense patterns with ranks 3–6 and one to three shared legs. We timed
+each pattern repeatedly, then ran a [shuffled sweep](benchmarks/README.md#changing-layouts-between-calls)
+that changes the layout between calls. Each pattern has 30 samples per
+library in each sweep.
+
+A win means FST had the lower median time. Each ratio is the median
+of the 48 TensorKit/FST time ratios. The last two columns show the
+median total time for one shuffled pass through all 48 products.
+
+| Hardware | Repeated wins | Repeated ratio | Shuffled wins | Shuffled ratio | FST pass (µs) | TK pass (µs) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Xeon 8268 | 44/48 | 1.31× | 46/48 | 1.50× | 571.0 | 865.7 |
+| V100S | 48/48 | 2.02× | 48/48 | 1.98× | 1521.2 | 2889.2 |
+| M5 Max | 48/48 | 1.52× | 48/48 | 1.72× | 384.6 | 527.1 |
+
+The CPU rows include [buffer reuse across sizes](benchmarks/README.md#reusing-buffers-across-sizes).
+The V100S row and the standard suite used the preceding version, which
+has the same CUDA code. With synchronization after every product,
+the GPU pass took longer than either CPU pass.
+
+### Paired CPU and GPU measurements
 
 We timed 37 pairwise contractions in **FastSimpleTensors** (FST),
 **ITensors** (IT) and **TensorKit** (TK) using identical `ComplexF64`
@@ -86,49 +100,47 @@ state (MPS). Legs are grouped unless marked interleaved.
 
 | Contraction · size | CPU FST | CPU IT | CPU TK | GPU FST | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Matrix · 256 | 1899 | **1880** | 1886 | **66.01** | 69.72 | 67.04 |
-| MPS · 256 | 6614 | 6618 | **6600** | **138.2** | 140.4 | 139.6 |
-| Rank 4 · 16 | 1536 | **1502** | 1536 | **64.56** | 67.52 | 66.08 |
-| Rank 5 · 16 | 5873 | 5881 | **5851** | **125.9** | 129.5 | 128.0 |
-| MPS · 256 · interleaved | 6869 | 6929 | **6357** | 144.7 | 146.5 | **140.3** |
-| Rank 4 · 16 · interleaved | **1616** | 1819 | 1888 | 84.09 | 81.24 | **77.86** |
-| Rank 5 · 16 · interleaved | **6604** | 6911 | 6611 | 141.9 | 138.0 | **132.1** |
-| U(1) matrix · 512 · 8 sectors | 264.2 | 354.4 | **256.2** | **39.45** | 208.4 | 193.3 |
-| U(1) rank 4 · 16 · 4 sectors | 89.05 | 262.0 | **83.92** | **56.89** | 2307 | 157.1 |
+| Matrix · 256 | **1790** | 1800 | 1800 | **66.23** | 69.07 | 66.53 |
+| MPS · 256 | **6641** | 6735 | 6716 | **137.5** | 140.2 | 139.2 |
+| Rank 4 · 16 | **1437** | 1446 | 1438 | **64.08** | 66.43 | 65.69 |
+| Rank 5 · 16 | 5592 | 5633 | **5571** | **137.2** | 140.2 | 139.9 |
+| MPS · 256 · interleaved | **6480** | 6618 | 6521 | **150.1** | 155.8 | 150.7 |
+| Rank 4 · 16 · interleaved | **1615** | 1823 | 2028 | 83.31 | 85.91 | **83.10** |
+| Rank 5 · 16 · interleaved | **6216** | 6582 | 6597 | 155.3 | 157.4 | **154.9** |
+| U(1) matrix · 512 · 8 sectors | 248.9 | 337.7 | **245.4** | **37.92** | 203.8 | 190.6 |
+| U(1) rank 4 · 16 · 4 sectors | 83.43 | 258.3 | **79.31** | **56.81** | 2126 | 151.0 |
 
-The largest interleaved contractions were close on the GPU. For rank 4
-at dimension 32, FST took 1.568 ms, IT took 1.586 ms and TK took 1.574 ms.
-On the CPU, [reusing the two input buffers](benchmarks/README.md#large-interleaved-contractions)
-cut allocations for this case from 48 to 16 MiB per call with a warm
-workspace. TK still led on interleaved MPS products, including 46.38 ms
-against FST’s 48.34 ms at bond dimension 512.
+At larger sizes the GPU gap narrowed. FST took 1.698 ms for rank 4 at
+dimension 32, compared with 1.763 ms for IT and 1.737 ms for TK. At
+dimension 16, TK led by less than 1% for interleaved rank 4 and rank 5.
+[Reusing CPU buffers](benchmarks/README.md#large-interleaved-contractions)
+cut warm allocations for rank 4 at dimension 32 from 48 to 16 MiB.
 
-The U(1) results depended on the device. TK had the lowest CPU median and
-FST had the lowest GPU median in all nine cases. With 32 sectors FST took
-35.72 µs on GPU, IT took 567.6 µs and TK took 504.3 µs. Small differences
-can vary across runs.
+TK had the lowest CPU median and FST had the lowest GPU median in all
+nine U(1) cases. With 32 sectors, FST took 34.68 µs on the GPU, IT took
+525.4 µs and TK took 469.3 µs. Small differences can vary across runs.
 
 <details>
 <summary>Dense, grouped legs (16 cases)</summary>
 
 | Contraction · size | CPU FST | CPU IT | CPU TK | GPU FST | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Matrix · 16 | **1.99** | 3.16 | 2.52 | **29.83** | 32.40 | 31.20 |
-| Matrix · 64 | **34.92** | 35.84 | 35.48 | **40.72** | 42.90 | 42.14 |
-| Matrix · 256 | 1899 | **1880** | 1886 | **66.01** | 69.72 | 67.04 |
-| Matrix · 1024 | 90073 | 89998 | **87973** | 1751 | 1755 | **1653** |
-| MPS · 16 | **4.41** | 5.92 | 5.35 | **29.81** | 32.72 | 32.03 |
-| MPS · 64 | **117.3** | 123.0 | 121.5 | **40.64** | 42.99 | 42.34 |
-| MPS · 256 | 6614 | 6618 | **6600** | **138.2** | 140.4 | 139.6 |
-| MPS · 512 | **42756** | 42947 | 44625 | **898.7** | 902.1 | 898.9 |
-| Rank 4 · 4 | **2.04** | 3.65 | 2.85 | **28.74** | 31.11 | 29.95 |
-| Rank 4 · 8 | **34.00** | 38.17 | 36.68 | **39.49** | 41.92 | 40.78 |
-| Rank 4 · 16 | 1536 | **1502** | 1536 | **64.56** | 67.52 | 66.08 |
-| Rank 4 · 32 | 90289 | 90252 | **90218** | 1633 | **1630** | 1634 |
-| Rank 5 · 4 | **4.47** | 6.30 | 5.33 | **28.86** | 31.66 | 31.04 |
-| Rank 5 · 8 | **120.0** | 123.4 | 128.4 | **38.81** | 42.16 | 40.65 |
-| Rank 5 · 16 | 5873 | 5881 | **5851** | **125.9** | 129.5 | 128.0 |
-| Rank 5 · 24 | 61575 | **61560** | 61606 | **984.1** | 994.2 | 1029 |
+| Matrix · 16 | **1.84** | 2.86 | 2.50 | **29.10** | 30.68 | 30.15 |
+| Matrix · 64 | 35.93 | 33.69 | **32.79** | **39.62** | 41.31 | 40.41 |
+| Matrix · 256 | **1790** | 1800 | 1800 | **66.23** | 69.07 | 66.53 |
+| Matrix · 1024 | **83512** | 85343 | 85293 | 1737 | 1736 | **1643** |
+| MPS · 16 | **4.32** | 5.90 | 5.09 | **29.59** | 31.20 | 30.89 |
+| MPS · 64 | **115.0** | 118.4 | 117.8 | **39.65** | 41.92 | 41.40 |
+| MPS · 256 | **6641** | 6735 | 6716 | **137.5** | 140.2 | 139.2 |
+| MPS · 512 | **42384** | 42445 | 42557 | **896.6** | 900.5 | 898.6 |
+| Rank 4 · 4 | **1.83** | 3.31 | 2.72 | **27.92** | 30.73 | 29.61 |
+| Rank 4 · 8 | 48.58 | **40.05** | 41.99 | **38.84** | 41.10 | 40.49 |
+| Rank 4 · 16 | **1437** | 1446 | 1438 | **64.08** | 66.43 | 65.69 |
+| Rank 4 · 32 | **83814** | 83825 | 85475 | **1629** | 1642 | 1638 |
+| Rank 5 · 4 | **4.22** | 5.92 | 5.16 | **29.79** | 32.46 | 31.09 |
+| Rank 5 · 8 | **115.0** | 119.4 | 117.4 | **39.95** | 42.96 | 41.95 |
+| Rank 5 · 16 | 5592 | 5633 | **5571** | **137.2** | 140.2 | 139.9 |
+| Rank 5 · 24 | 58637 | **58416** | 58530 | **1138** | 1142 | 1145 |
 
 </details>
 
@@ -137,18 +149,18 @@ can vary across runs.
 
 | Contraction · size | CPU FST | CPU IT | CPU TK | GPU FST | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| MPS · 16 · interleaved | 9.82 | 10.62 | **7.81** | 48.06 | 47.12 | **43.44** |
-| MPS · 64 · interleaved | 171.4 | 166.7 | **159.7** | 56.22 | 55.97 | **51.82** |
-| MPS · 256 · interleaved | 6869 | 6929 | **6357** | 144.7 | 146.5 | **140.3** |
-| MPS · 512 · interleaved | 48341 | 49879 | **46382** | 858.4 | 860.7 | **856.2** |
-| Rank 4 · 4 · interleaved | 6.50 | 7.04 | **3.94** | 46.84 | 46.55 | **42.02** |
-| Rank 4 · 8 · interleaved | 64.72 | 62.99 | **55.18** | 56.26 | 56.73 | **51.35** |
-| Rank 4 · 16 · interleaved | **1616** | 1819 | 1888 | 84.09 | 81.24 | **77.86** |
-| Rank 4 · 32 · interleaved | **92760** | 102621 | 93261 | **1568** | 1586 | 1574 |
-| Rank 5 · 4 · interleaved | 11.24 | 12.20 | **8.57** | 52.10 | 50.89 | **46.97** |
-| Rank 5 · 8 · interleaved | 167.6 | 173.9 | **162.2** | 61.86 | 58.65 | **54.62** |
-| Rank 5 · 16 · interleaved | **6604** | 6911 | 6611 | 141.9 | 138.0 | **132.1** |
-| Rank 5 · 24 · interleaved | 65666 | 68393 | **64892** | 961.6 | **958.6** | 977.5 |
+| MPS · 16 · interleaved | **6.19** | 10.04 | 7.44 | **18.48** | 45.00 | 41.73 |
+| MPS · 64 · interleaved | **146.6** | 167.0 | 155.1 | **31.43** | 55.48 | 52.12 |
+| MPS · 256 · interleaved | **6480** | 6618 | 6521 | **150.1** | 155.8 | 150.7 |
+| MPS · 512 · interleaved | **46744** | 47663 | 48204 | **938.6** | 955.5 | 951.5 |
+| Rank 4 · 4 · interleaved | **3.35** | 6.72 | 4.17 | **18.70** | 45.63 | 40.53 |
+| Rank 4 · 8 · interleaved | **47.95** | 60.33 | 56.45 | **31.05** | 56.75 | 51.38 |
+| Rank 4 · 16 · interleaved | **1615** | 1823 | 2028 | 83.31 | 85.91 | **83.10** |
+| Rank 4 · 32 · interleaved | **89471** | 99072 | 93809 | **1698** | 1763 | 1737 |
+| Rank 5 · 4 · interleaved | **7.79** | 12.91 | 8.49 | **19.55** | 47.88 | 44.87 |
+| Rank 5 · 8 · interleaved | **141.7** | 163.4 | 157.3 | **33.41** | 58.10 | 54.17 |
+| Rank 5 · 16 · interleaved | **6216** | 6582 | 6597 | 155.3 | 157.4 | **154.9** |
+| Rank 5 · 24 · interleaved | 60905 | 68744 | **60316** | **1135** | 1160 | 1162 |
 
 </details>
 
@@ -157,20 +169,21 @@ can vary across runs.
 
 | Contraction · size | CPU FST | CPU IT | CPU TK | GPU FST | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| U(1) matrix · 512 · 2 sectors | 3122 | 3441 | **3070** | **112.3** | 129.4 | 113.3 |
-| U(1) matrix · 512 · 4 sectors | 832.7 | 1006 | **829.0** | **97.56** | 120.7 | 103.0 |
-| U(1) matrix · 512 · 8 sectors | 264.2 | 354.4 | **256.2** | **39.45** | 208.4 | 193.3 |
-| U(1) matrix · 512 · 16 sectors | 100.2 | 165.1 | **96.33** | **33.69** | 303.4 | 271.8 |
-| U(1) matrix · 512 · 32 sectors | 50.34 | 104.9 | **44.79** | **35.72** | 567.6 | 504.3 |
-| U(1) rank 4 · 8 · 4 sectors | 8.39 | 119.8 | **7.07** | **47.77** | 2276 | 143.9 |
-| U(1) rank 4 · 16 · 4 sectors | 89.05 | 262.0 | **83.92** | **56.89** | 2307 | 157.1 |
-| U(1) rank 4 · 24 · 4 sectors | 656.8 | 1063 | **646.5** | **179.4** | 2421 | 210.3 |
-| U(1) rank 4 · 32 · 4 sectors | 3385 | 4479 | **3355** | **196.8** | 3037 | 228.9 |
+| U(1) matrix · 512 · 2 sectors | 3139 | 3468 | **3119** | **110.7** | 124.9 | 111.4 |
+| U(1) matrix · 512 · 4 sectors | 790.8 | 957.9 | **782.6** | **94.07** | 116.0 | 100.3 |
+| U(1) matrix · 512 · 8 sectors | 248.9 | 337.7 | **245.4** | **37.92** | 203.8 | 190.6 |
+| U(1) matrix · 512 · 16 sectors | 99.93 | 153.8 | **96.94** | **33.59** | 285.1 | 257.7 |
+| U(1) matrix · 512 · 32 sectors | 51.81 | 95.74 | **41.55** | **34.68** | 525.4 | 469.3 |
+| U(1) rank 4 · 8 · 4 sectors | 8.32 | 113.8 | **6.66** | **46.33** | 2148 | 138.3 |
+| U(1) rank 4 · 16 · 4 sectors | 83.43 | 258.3 | **79.31** | **56.81** | 2126 | 151.0 |
+| U(1) rank 4 · 24 · 4 sectors | 624.5 | 1019 | **622.2** | **182.1** | 2411 | 209.1 |
+| U(1) rank 4 · 32 · 4 sectors | 3183 | 4250 | **3164** | **192.7** | 3012 | 227.4 |
 
 </details>
 
 [Shapes, methodology and reproduction](benchmarks/README.md) ·
-[Raw CPU and GPU samples](benchmarks/results/popeye-0.1.1.csv) ·
+[Raw CPU and GPU samples](benchmarks/results/popeye-small.csv) ·
+[Before the small-product changes](benchmarks/results/popeye-0.1.1.csv) ·
 [v0.1.0 baseline](benchmarks/results/popeye.csv) ·
 [Apple M5 Max version comparison](benchmarks/comparison.md)
 

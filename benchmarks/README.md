@@ -117,6 +117,10 @@ gave 195.33 and 198.50 µs respectively.
 
 ### Irregular patterns
 
+The initial CPU and GPU measurements below use the contraction code
+from `44837d6`. The [CPU follow-up](#reusing-buffers-across-sizes)
+uses `79a325a`.
+
 [The separate pattern sweep](patterns.jl) generates six examples for
 each of eight combinations of free and contracted leg counts. It varies
 dimensions independently, randomizes both orders, and requires at least
@@ -131,8 +135,16 @@ which library goes first. The reference is the dense CPU matrix product
 before moving the axes. All [96 Apple results](results/m5-max-patterns.csv)
 had relative error below 6e-16. The median across the 48 ratios of
 TensorKit time to FST time was 1.57×, with a range of 1.05× to 3.62×.
-These are timings for repeated products with the same shape. Changing
-the shape can require new buffers.
+
+The [Popeye sweep](results/popeye-patterns.csv) used those same 48
+layouts, with the hardware and package versions in the paired run below.
+The V100S had lower FST medians in all 48 cases, with a median ratio of
+2.02× and a range of 1.29× to 2.65×. On the Xeon the median ratio was
+1.35×. TensorKit led on patterns 2, 3, 5, 8, 45 and 46. The largest
+relative gap in its favor was pattern 5 at 0.90 µs for TensorKit and 1.10 µs
+for FST. All 192 comparisons with the reference had relative error
+below 6e-16. The [interleaved tests](../test/interleaved.jl) also
+passed 541 checks on CUDA.
 
 ### Changing layouts between calls
 
@@ -142,6 +154,15 @@ the same order, and they alternate going first. All inputs are prepared
 before timing. Each CSV sample column represents one complete pass, so
 summing that column for one library gives its total contraction time.
 
+The [shuffled Popeye results](results/popeye-patterns-shuffled.csv)
+use the same package code and GPU node as the repeated sweep. The
+V100S had the lower FST median in all 48 cases, with ratios from
+1.28× to 2.35× and a median of 1.98×. The Xeon had 36 FST wins
+with a median ratio of 1.11×. The median sum of 48 calls on the Xeon
+was 813.9 µs for FST and 1022.4 µs for TensorKit. Input preparation
+and the shuffle are outside the timer. Each GPU call includes
+synchronization.
+
 In the [shuffled M5 Max run](results/m5-max-patterns-shuffled.csv),
 the median sum over 30 passes was 435.29 µs for FST and 520.92 µs for
 TensorKit. FST had the lower median for 47 of 48 patterns. Pattern 29
@@ -149,26 +170,50 @@ was effectively tied at 50.54 µs for FST and 50.50 µs for TensorKit.
 The median of the 48 per-pattern ratios was 1.53×. This weights each
 pattern equally, while the total time gives larger products more weight.
 
+### Reusing buffers across sizes
+
+On Julia 1.11 and later, FST `79a325a` resizes a task's packing vectors
+when both the old and new lengths occupy at most 2 MiB per vector.
+Larger size changes and Julia 1.10 use fresh storage. Repeated sizes
+still reuse the same vectors. This change only affects CPU packing.
+
+The [comparison table](../README.md#changing-shapes-and-index-orders)
+uses these follow-up CPU runs and the original GPU runs. The
+[repeated Xeon sweep](results/popeye-patterns-reuse.csv) and the
+[shuffled Xeon sweep](results/popeye-patterns-reuse-shuffled.csv)
+ran on a CPU node with the same Xeon Platinum 8268 model, Julia version,
+package dependencies and thread counts as the GPU node. Differences
+between nodes can affect absolute timings. In the shuffled run,
+TensorKit led on two patterns, number 2 (8.59 vs 8.89 µs) and number 3
+(3.25 vs 3.30 µs). The [repeated M5 Max sweep](results/m5-max-patterns-reuse.csv)
+and [shuffled M5 Max sweep](results/m5-max-patterns-reuse-shuffled.csv)
+used the same Apple setup as before. All 384 CPU results had relative
+error below 6e-16.
+
+### Reproducing the sweeps
+
 Run the following after instantiating the relevant environment. The
-last two commands require a CUDA device.
+last three commands require a CUDA device.
 
 ```sh
 OPENBLAS_NUM_THREADS=1 julia --project=benchmarks -t 4 benchmarks/repeat_small.jl cpu repeats.csv
 OPENBLAS_NUM_THREADS=1 julia --project=benchmarks -t 4 benchmarks/patterns.jl cpu patterns.csv
 OPENBLAS_NUM_THREADS=1 julia --project=benchmarks -t 4 benchmarks/patterns.jl cpu shuffled.csv --shuffle
 OPENBLAS_NUM_THREADS=1 julia --project=benchmarks/gpu -t 4 benchmarks/patterns.jl both paired-patterns.csv
+OPENBLAS_NUM_THREADS=1 julia --project=benchmarks/gpu -t 4 benchmarks/patterns.jl both shuffled-paired.csv --shuffle
 julia --project=benchmarks/gpu test/interleaved.jl gpu
 ```
 
 ## Paired CPU and GPU run on Popeye (v0.1.1)
 
-[Comparison tables](../README.md#earlier-paired-cpu-and-gpu-measurements) ·
-[Raw CPU and GPU samples](results/popeye-0.1.1.csv) ·
+[Comparison tables](../README.md#paired-cpu-and-gpu-measurements) ·
+[Raw CPU and GPU samples](results/popeye-small.csv) ·
+[Before the small-product changes](results/popeye-0.1.1.csv) ·
 [v0.1.0 samples](results/popeye.csv)
 
 - Intel Xeon Platinum 8268 at 2.90 GHz, four Julia threads and one OpenBLAS
   thread. NVIDIA Tesla V100S PCIe 32 GB, driver 580.196.11 and CUDA 12.9.
-- Julia 1.12.7, FastSimpleTensors 0.1.1 (FST, commit `29e24bb`),
+- Julia 1.12.7, FastSimpleTensors 0.1.1 (FST, commit `44837d6`),
   ITensors 0.9.34 (IT), TensorKit 0.17.5 (TK), NDTensors 0.4.35,
   TensorOperations 5.8.6 and CUDA.jl 6.6.0.
 - The nine examples in the paired summary use dimension 256 for matrix
@@ -177,21 +222,20 @@ julia --project=benchmarks/gpu test/interleaved.jl gpu
 - All 222 results passed the reference check. The largest relative error
   was below `4e-16` on CPU and `1.2e-15` on GPU.
 - For each result, divide the gap between the 4th and 12th sorted samples
-  by the median. The median of those ratios was 7.45% on CPU and 4.27% on
+  by the median. The median of those ratios was 5.66% on CPU and 3.00% on
   GPU. The raw samples show the variation in individual cases.
 - Popeye's Julia module is a cluster build. CUDA.jl issued a warning
   about the unofficial Julia build during this run.
 
 ## Large interleaved contractions
 
-The shared legs sit between free legs, so the inputs need reordering
-before matrix multiplication. A separate diagnostic on Popeye measured
+A diagnostic on Popeye measured
 11.16 ms to reorder both rank-4 inputs at dimension 32 with fresh CPU
 buffers and 5.76 ms with preallocated buffers. The corresponding V100S
 measurements were 85 and 82 µs. These are isolated copy timings.
 
-This earlier revision borrowed two task-local CPU buffers for dense BLAS operands of
-at least 1 MiB. Every call repacks the current values and allocates a
+The earlier implementation borrowed two task-local CPU buffers for
+dense BLAS operands of at least 1 MiB. Every call repacks the current values and allocates a
 fresh result. A garbage collection can reclaim the buffers between
 calls. Large contiguous runs use Julia threads when each worker can
 handle at least 2 MiB. The GPU packing path is unchanged.
@@ -201,7 +245,7 @@ implementation (`ba0069b`) and the new implementation in the same
 process on the Xeon above. Timings are medians of 16 complete calls
 per implementation with the usual cache lifetime. Allocations are
 for one additional call with a warm workspace, including the result.
-The [three-library suite](../README.md#earlier-paired-cpu-and-gpu-measurements) uses
+The [three-library suite](../README.md#paired-cpu-and-gpu-measurements) uses
 a separate timing loop. [Focused results](results/interleaved.csv)
 
 | Interleaved case | Before (ms) | After (ms) | Time saved | Before (MiB) | After (MiB) |
