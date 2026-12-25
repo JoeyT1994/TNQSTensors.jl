@@ -5,6 +5,11 @@ tensors. The three packages receive the same coefficients, physical leg
 order and contracted legs. The suite excludes tensor construction, SVD,
 gate application, message passing and other simulation work.
 
+In these tables LT means LabelledTensors. Historical CSV files retain the
+original library name `FastSimpleTensors` and column names. The report
+script accepts either library name. The package UUID and the measured
+values are unchanged.
+
 ## Shapes
 
 Write the product as `A[L,K] B[K,R]`, summing over all indices in `K`.
@@ -33,7 +38,7 @@ matrix sweep keeps the dense shape fixed as the sector count increases.
 
 ## Measurement
 
-- Use allocating `A * B` for FastSimpleTensors and ITensors. TensorKit uses
+- Use allocating `A * B` for LabelledTensors and ITensors. TensorKit uses
   `TensorMap` composition for grouped contractions and `@tensor` with explicit
   indices for interleaved ones.
 - Generate inputs with a seeded Julia `Xoshiro`. Compute a dense reference
@@ -53,7 +58,7 @@ matrix sweep keeps the dense shape fixed as the sector count increases.
 
 ## Reproduce
 
-Run from the FastSimpleTensors checkout using Julia 1.12 or later.
+Run from the LabelledTensors checkout using Julia 1.12 or later.
 Benchmark dependencies live in separate environments.
 
 ```sh
@@ -84,7 +89,7 @@ library, shape and device.
 
 ## Small interleaved contractions
 
-FST commit `44837d6` reuses two input buffers and the vectors that
+LT commit `44837d6` reuses two input buffers and the vectors that
 describe a dense CPU product. This applies when both inputs use the
 same BLAS element type and ordinary Julia vectors. Every call matches
 the labels again and copies the current entries into the required order.
@@ -107,9 +112,9 @@ V100S times come from the paired run at `963e89e` with four Julia threads
 and one OpenBLAS thread. The Apple runs used the same thread counts,
 Julia 1.12.7, ITensors 0.9.32 and TensorKit 0.17.2.
 
-The first [Apple run](results/m5-max-small.csv) favored FST in five of
-six cases. At MPS bond dimension 64 the medians were 248.38 µs for FST
-and 211.96 µs for TensorKit. Individual FST samples ranged from 174 to
+The first [Apple run](results/m5-max-small.csv) favored LT in five of
+six cases. At MPS bond dimension 64 the medians were 248.38 µs for LT
+and 211.96 µs for TensorKit. Individual LT samples ranged from 174 to
 660 µs. The [repeat](repeat_small.jl) shuffled the order of all six cases
 in six passes, warming up and rotating the three packages for 30 calls
 per pass. Pooling [all 180 samples](results/m5-max-repeats.csv) per case
@@ -127,22 +132,22 @@ dimensions independently, randomizes both orders, and requires at least
 one input with interleaved legs. The inputs have ranks 3 through 6 and
 one to three shared axes. Each case uses the same seeded `ComplexF64`
 entries and physical order for both libraries. TensorKit gets precomputed
-index groups via `TensorOperations.tensorcontract`. FST matches labels
+index groups via `TensorOperations.tensorcontract`. LT matches labels
 inside the timer.
 
 Each case has four warm-ups and 30 timed products per library, alternating
 which library goes first. The reference is the dense CPU matrix product
 before moving the axes. All [96 Apple results](results/m5-max-patterns.csv)
 had relative error below 6e-16. The median across the 48 ratios of
-TensorKit time to FST time was 1.57×, with a range of 1.05× to 3.62×.
+TensorKit time to LT time was 1.57×, with a range of 1.05× to 3.62×.
 
 The [Popeye sweep](results/popeye-patterns.csv) used those same 48
 layouts, with the hardware and package versions in the paired run below.
-The V100S had lower FST medians in all 48 cases, with a median ratio of
+The V100S had lower LT medians in all 48 cases, with a median ratio of
 2.02× and a range of 1.29× to 2.65×. On the Xeon the median ratio was
 1.35×. TensorKit led on patterns 2, 3, 5, 8, 45 and 46. The largest
 relative gap in its favor was pattern 5 at 0.90 µs for TensorKit and 1.10 µs
-for FST. All 192 comparisons with the reference had relative error
+for LT. All 192 comparisons with the reference had relative error
 below 6e-16. The [interleaved tests](../test/interleaved.jl) also
 passed 541 checks on CUDA.
 
@@ -156,23 +161,23 @@ summing that column for one library gives its total contraction time.
 
 The [shuffled Popeye results](results/popeye-patterns-shuffled.csv)
 use the same package code and GPU node as the repeated sweep. The
-V100S had the lower FST median in all 48 cases, with ratios from
-1.28× to 2.35× and a median of 1.98×. The Xeon had 36 FST wins
+V100S had the lower LT median in all 48 cases, with ratios from
+1.28× to 2.35× and a median of 1.98×. The Xeon had 36 LT wins
 with a median ratio of 1.11×. The median sum of 48 calls on the Xeon
-was 813.9 µs for FST and 1022.4 µs for TensorKit. Input preparation
+was 813.9 µs for LT and 1022.4 µs for TensorKit. Input preparation
 and the shuffle are outside the timer. Each GPU call includes
 synchronization.
 
 In the [shuffled M5 Max run](results/m5-max-patterns-shuffled.csv),
-the median sum over 30 passes was 435.29 µs for FST and 520.92 µs for
-TensorKit. FST had the lower median for 47 of 48 patterns. Pattern 29
-was effectively tied at 50.54 µs for FST and 50.50 µs for TensorKit.
+the median sum over 30 passes was 435.29 µs for LT and 520.92 µs for
+TensorKit. LT had the lower median for 47 of 48 patterns. Pattern 29
+was effectively tied at 50.54 µs for LT and 50.50 µs for TensorKit.
 The median of the 48 per-pattern ratios was 1.53×. This weights each
 pattern equally, while the total time gives larger products more weight.
 
 ### Reusing buffers across sizes
 
-On Julia 1.11 and later, FST `79a325a` resizes a task's packing vectors
+On Julia 1.11 and later, LT `79a325a` resizes a task's packing vectors
 when both the old and new lengths occupy at most 2 MiB per vector.
 Larger size changes and Julia 1.10 use fresh storage. Repeated sizes
 still reuse the same vectors. This change only affects CPU packing.
@@ -194,10 +199,10 @@ error below 6e-16.
 
 The final Xeon runs used the code from `3d6c592` with four Julia threads
 and one OpenBLAS thread. If the shared axes are consecutive in one
-input, their positions can determine the packing order directly. FST
+input, their positions can determine the packing order directly. LT
 also reuses the task's live workspace without allocating a new weak
 reference for each call. The [repeated run](results/popeye-patterns-order.csv)
-had 46 FST wins. The [shuffled run](results/popeye-patterns-order-shuffled.csv)
+had 46 LT wins. The [shuffled run](results/popeye-patterns-order-shuffled.csv)
 had 48. The median ratios were 1.37× and 1.75× respectively. All 192
 checks against a dense reference had relative error below 5e-16.
 Absolute times for both packages varied between runs.
@@ -242,16 +247,16 @@ uses 60 samples. Ratios use unrounded medians, weighting each case equally.
 | Earlier Xeon run at `2cba611` | [1 thread](results/popeye-before-plans-u1-1t.csv) · [4 threads, run 1](results/popeye-before-plans-u1-4t.csv) · [4 threads, run 2](results/popeye-before-plans-u1-4t-r2.csv) · [4 threads, run 3](results/popeye-before-plans-u1-4t-r3.csv) |
 | Earlier Apple run at `2cba611` | [1 thread](results/m5-max-u1-1t.csv) · [4 threads, run 1](results/m5-max-u1-4t.csv) · [4 threads, run 2](results/m5-max-u1-4t-r2.csv) · [4 threads, run 3](results/m5-max-u1-4t-r3.csv) |
 
-On the same Xeon node, the earlier four-thread sweep had eight FST wins
+On the same Xeon node, the earlier four-thread sweep had eight LT wins
 and a median ratio of 1.34×. The smallest rank-4 case took 7.94 µs for
-FST and 6.95 µs for TensorKit. After the change the medians were 6.51
+LT and 6.95 µs for TensorKit. After the change the medians were 6.51
 and 7.60 µs. The new layout and fusion records use stable identities as
 cache keys, so repeated lookups can reuse the existing records.
 
 The main README gives the Xeon measurements. Here are the M5 Max
 medians in microseconds, with Julia thread counts in parentheses.
 
-| Contraction · size | Sectors | FST (1) | IT (1) | TK (1) | FST (4) | IT (4) | TK (4) | TK/FST (4) |
+| Contraction · size | Sectors | LT (1) | IT (1) | TK (1) | LT (4) | IT (4) | TK (4) | TK/LT (4) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Matrix · 512 | 2 | 5227 | 5276 | 5238 | 2707 | 5255 | 5222 | 1.93× |
 | Matrix · 512 | 4 | 1331 | 1349 | 1328 | 454.1 | 1346 | 1327 | 2.92× |
@@ -263,7 +268,7 @@ medians in microseconds, with Julia thread counts in parentheses.
 | Rank 4 · 24 | 4 | 999.6 | 1139 | 1001 | 518.1 | 1143 | 1006 | 1.94× |
 | Rank 4 · 32 | 4 | 5581 | 5847 | 5578 | 2674 | 5834 | 5556 | 2.08× |
 
-FST matches the current labels on every call. For grouped inputs it
+LT matches the current labels on every call. For grouped inputs it
 reuses the layout and fusion plans for a given pair of input layouts
 and number of shared indices. It computes a new result each time.
 After fusion, each matching charge contributes one matrix product.
@@ -271,7 +276,7 @@ Missing input charges give zero output blocks. The native CPU path
 assigns the largest products first and reverses the assignment on
 alternate passes so one worker does not get all the large products.
 Small products and calls with multithreaded BLAS stay on the calling
-Julia task. FST leaves the process-wide BLAS settings unchanged.
+Julia task. LT leaves the process-wide BLAS settings unchanged.
 
 To reproduce the measurements, instantiate the CPU benchmark environment
 above and run from the repository root.
@@ -294,7 +299,7 @@ julia --startup-file=no benchmarks/report.jl u1-4t-1.csv
 
 - Intel Xeon Platinum 8268 at 2.90 GHz, four Julia threads and one OpenBLAS
   thread. NVIDIA Tesla V100S PCIe 32 GB, driver 580.196.11 and CUDA 12.9.
-- Julia 1.12.7, FastSimpleTensors 0.1.1 (FST, commit `963e89e`),
+- Julia 1.12.7, LabelledTensors 0.1.1 (LT, commit `963e89e`),
   ITensors 0.9.34 (IT), TensorKit 0.17.5 (TK), NDTensors 0.4.35,
   TensorOperations 5.8.6 and CUDA.jl 6.6.0.
 - The nine examples in the paired summary use dimension 256 for matrix
@@ -313,30 +318,30 @@ julia --startup-file=no benchmarks/report.jl u1-4t-1.csv
 The [four Julia threads, one BLAS thread](results/xeon-4j1b.csv) and
 [one Julia thread, four BLAS threads](results/xeon-1j4b.csv) runs used the
 same four-core allocation on a second Xeon Platinum 8268 node (`pcn-9-10`)
-using FST `963e89e`.
+using LT `963e89e`.
 All three libraries used the same settings within each process. We
-also compare FST in the first process to TensorKit in the second to
+also compare LT in the first process to TensorKit in the second to
 give each package four available cores through its respective parallel
 path. These are separate runs, with 15 warmed calls per case.
 
 Large dense products here cover the 14 cases with matrix or MPS
 dimension at least 256, or rank-4 or rank-5 dimension at least 16,
 including interleaved layouts. Each cell gives the number of cases
-where FST had the lower median and the median TensorKit/FST ratio.
+where LT had the lower median and the median TensorKit/LT ratio.
 
 | Threads (Julia / BLAS) | Large dense | U(1) | All 37 |
 | --- | ---: | ---: | ---: |
 | Both 4 / 1 | 14/14 · 2.88× | 7/9 · 1.60× | 32/37 · 1.60× |
-| FST 4 / 1, TensorKit 1 / 4 | 11/14 · 1.12× | 5/9 · 1.02× | 26/37 · 1.10× |
+| LT 4 / 1, TensorKit 1 / 4 | 11/14 · 1.12× | 5/9 · 1.02× | 26/37 · 1.10× |
 | Both 1 / 4 | 7/14 · 1.00× | 7/9 · 1.00× | 25/37 · 1.01× |
 
-With single-threaded BLAS, FST can split large dense products along
+With single-threaded BLAS, LT can split large dense products along
 the longer output axis. Each task writes a disjoint region and sums
 over the full shared dimension. Multithreaded BLAS handles the whole
-product when enabled. FST never changes the global BLAS thread count.
+product when enabled. LT never changes the global BLAS thread count.
 
 In the paired run on the V100S host (`pcn-16-03`), the CPU had a median U(1) ratio
-of 0.98×. The 16-sector matrix measured 365.2 µs for FST and 102.2 µs
+of 0.98×. The 16-sector matrix measured 365.2 µs for LT and 102.2 µs
 for TensorKit, compared with 49.8 and 103.8 µs in the dedicated CPU
 sweep. The results show substantial node and run sensitivity. The
 measurements do not isolate its cause.
@@ -395,12 +400,12 @@ OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=benchmarks -t 4 benchma
 The tables below retain the v0.1.0 baseline.
 
 [Raw CPU samples](results/m5-max.csv) · Julia 1.12.7 · four Julia threads ·
-one OpenBLAS thread · FastSimpleTensors 0.1.0 (FST) · ITensors 0.9.32 (IT) ·
+one OpenBLAS thread · LabelledTensors 0.1.0 (LT) · ITensors 0.9.32 (IT) ·
 TensorKit 0.17.2 (TK) · NDTensors 0.4.32 · TensorOperations 5.8.2.
 
 ### Dense, grouped legs
 
-| Contraction · size | CPU FST | CPU IT | CPU TK |
+| Contraction · size | CPU LT | CPU IT | CPU TK |
 | :--- | ---: | ---: | ---: |
 | Matrix · 16 | 2.58 | 1.54 | **1.46** |
 | Matrix · 64 | 51.83 | 50.83 | **50.54** |
@@ -421,7 +426,7 @@ TensorKit 0.17.2 (TK) · NDTensors 0.4.32 · TensorOperations 5.8.2.
 
 ### Dense, interleaved legs
 
-| Contraction · size | CPU FST | CPU IT | CPU TK |
+| Contraction · size | CPU LT | CPU IT | CPU TK |
 | :--- | ---: | ---: | ---: |
 | MPS · 16 · interleaved | 6.08 | **5.00** | 5.67 |
 | MPS · 64 · interleaved | 179.8 | **174.2** | 175.1 |
@@ -438,7 +443,7 @@ TensorKit 0.17.2 (TK) · NDTensors 0.4.32 · TensorOperations 5.8.2.
 
 ### U(1) charge conservation
 
-| Contraction · size | CPU FST | CPU IT | CPU TK |
+| Contraction · size | CPU LT | CPU IT | CPU TK |
 | :--- | ---: | ---: | ---: |
 | U(1) matrix · 512 · 2 sectors | 5205 | 5327 | **5179** |
 | U(1) matrix · 512 · 4 sectors | 1320 | 1339 | **1316** |

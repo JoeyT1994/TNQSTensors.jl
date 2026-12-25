@@ -1,6 +1,6 @@
-# FastSimpleTensors.jl
+# LabelledTensors.jl
 
-FastSimpleTensors is a Julia library for contracting and factorizing labelled
+LabelledTensors (LT) is a Julia library for contracting and factorizing labelled
 tensors. It handles dense arrays, tensors with conserved charges and fermionic
 exchange signs. The core uses Adapt.jl, LinearAlgebra and Random. CUDA.jl,
 ITensors.jl and TensorKit.jl are optional.
@@ -19,16 +19,32 @@ The treatment of symmetry sectors and charge blocks shares ideas with
 [TensorKit’s tensor maps](https://quantumkithub.github.io/TensorKit.jl/stable/man/tensors/).
 Both libraries also serve as optional backends and benchmark references.
 
+## Installation
+
+This repository is private. With GitHub SSH access, install it in your
+Julia environment with the following command.
+
+```julia
+using Pkg
+Pkg.add(url="git@github.com:JoeyT1994/LabelledTensors.jl.git")
+using LabelledTensors
+```
+
+The package keeps its original UUID. For a local development checkout,
+use `pkg> dev /path/to/LabelledTensors.jl` and restart Julia after the rename.
+The native backend reports `:labelledtensors`. The short name `:lt` and the
+previous selector `:fst` also select this backend.
+
 ## Choosing a tensor backend
 
-FST is the default. The optional Julia extensions can run labelled
+LT is the default. The optional Julia extensions can run labelled
 contractions, SVD and QR with ITensors.jl or TensorKit.jl. Add the desired
 library to your project and import it first. Importing alone preserves the
 current selection.
 
 ```julia
-using FastSimpleTensors
-using FastSimpleTensors.TensorInterface: tensor_backend, set_tensor_backend!, with_tensor_backend
+using LabelledTensors
+using LabelledTensors.TensorInterface: tensor_backend, set_tensor_backend!, with_tensor_backend
 import ITensors, TensorKit
 
 i, j, k = Index(3), Index(4), Index(5)
@@ -37,13 +53,13 @@ b = random_tensor(ComplexF64, [j,k])
 c = with_tensor_backend(:tensorkit) do
     a * b
 end
-@assert tensor_backend() == :fst
+@assert tensor_backend() == :labelledtensors
 set_tensor_backend!(:itensors)
 @assert a * b ≈ c
-set_tensor_backend!(:fst)
+set_tensor_backend!(:labelledtensors)
 ```
 
-The same choice applies to TNQS. FST owns storage, labels, signs and
+The same choice applies to TNQS. LT owns storage, labels, signs and
 truncation. For graded tensors each compatible charge block is sent to
 the selected library. The default backend provides fused and batched
 kernels. A scoped override restores its previous value even after an
@@ -53,11 +69,11 @@ exception. Child tasks inherit the override on Julia 1.11 and later.
 
 ### Small interleaved contractions
 
-For the six small interleaved products below, FST had lower median
+For the six small interleaved products below, LT had lower median
 times than TensorKit (TK) on both the Xeon and the V100S. The median
-of the six TensorKit/FST time ratios was **1.22× on CPU and 2.02× on GPU**.
+of the six TensorKit/LT time ratios was **1.22× on CPU and 2.02× on GPU**.
 
-When shared and free legs are mixed, FST reuses CPU buffers for index
+When shared and free legs are mixed, LT reuses CPU buffers for index
 matching and data movement. For small GPU products a single kernel
 reads the inputs in their original order and writes the result directly.
 
@@ -65,7 +81,7 @@ Times are **microseconds per product**. Lower is better. Xeon and V100S
 results use 15 warmed calls. The M5 Max figures use a [180-call repeat](benchmarks/README.md#what-was-measured).
 At MPS bond dimension 64 the Apple result changed order between runs.
 
-| Contraction | Xeon FST | Xeon TK | V100S FST | V100S TK | M5 Max FST | M5 Max TK |
+| Contraction | Xeon LT | Xeon TK | V100S LT | V100S TK | M5 Max LT | M5 Max TK |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | MPS · 16 | 6.17 | 7.29 | 17.77 | 41.18 | 3.79 | 5.46 |
 | MPS · 64 | 144.60 | 157.06 | 28.90 | 49.52 | 195.33 | 198.50 |
@@ -82,11 +98,11 @@ each pattern repeatedly, then ran a [shuffled sweep](benchmarks/README.md#changi
 that changes the layout between calls. Each pattern has 30 samples per
 library in each sweep.
 
-A win means FST had the lower median time. Each ratio is the median
-of the 48 TensorKit/FST time ratios. The last two columns show the
+A win means LT had the lower median time. Each ratio is the median
+of the 48 TensorKit/LT time ratios. The last two columns show the
 median total time for one shuffled pass through all 48 products.
 
-| Hardware | Repeated wins | Repeated ratio | Shuffled wins | Shuffled ratio | FST pass (µs) | TK pass (µs) |
+| Hardware | Repeated wins | Repeated ratio | Shuffled wins | Shuffled ratio | LT pass (µs) | TK pass (µs) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Xeon 8268 | 46/48 | 1.37× | 48/48 | 1.75× | 795.4 | 1357.9 |
 | V100S | 48/48 | 2.02× | 48/48 | 1.98× | 1521.2 | 2889.2 |
@@ -99,17 +115,17 @@ longer than either CPU pass with synchronization after each product.
 
 ### U(1) contractions on CPU
 
-On a **Xeon Platinum 8268**, FST had the lowest median time in all nine
-grouped cases in each of three four-thread runs. The median TensorKit/FST
+On a **Xeon Platinum 8268**, LT had the lowest median time in all nine
+grouped cases in each of three four-thread runs. The median TensorKit/LT
 time ratio was **1.80×** with four Julia threads and **1.02×** with one.
 OpenBLAS used one thread throughout. The largest gains came from running
 independent charge blocks in parallel.
 
 These results varied across nodes. In the shorter [37-case suite](#paired-cpu-and-gpu-measurements),
-FST led TensorKit in seven of nine U(1) cases on a second Xeon node
+LT led TensorKit in seven of nine U(1) cases on a second Xeon node
 and four of nine on the CPU of the V100S host. The [threading comparison](benchmarks/README.md#threading-and-node-variation)
 includes a separate run with four BLAS threads. In that comparison
-FST with four Julia threads led TensorKit with four BLAS threads in
+LT with four Julia threads led TensorKit with four BLAS threads in
 five of nine U(1) cases, with a median ratio of 1.02×.
 
 Times are **microseconds per product**. IT denotes ITensors and TK
@@ -117,7 +133,7 @@ denotes TensorKit. Parentheses give the Julia thread count. Each
 one-thread median uses 60 samples. Four-thread medians pool 180
 samples from three processes. Ratios use unrounded medians.
 
-| Contraction · size | Sectors | FST (1) | IT (1) | TK (1) | FST (4) | IT (4) | TK (4) | TK/FST (4) |
+| Contraction · size | Sectors | LT (1) | IT (1) | TK (1) | LT (4) | IT (4) | TK (4) | TK/LT (4) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Matrix · 512 | 2 | 2976 | 3343 | 3603 | 1777 | 3491 | 3073 | 1.73× |
 | Matrix · 512 | 4 | 1152 | 1461 | 1154 | 541.5 | 1472 | 1161 | 2.14× |
@@ -136,7 +152,7 @@ sizes can change the balance of work between threads.
 
 ### Paired CPU and GPU measurements
 
-We timed 37 pairwise contractions in **FastSimpleTensors** (FST),
+We timed 37 pairwise contractions in **LabelledTensors** (LT),
 **ITensors** (IT) and **TensorKit** (TK) using identical `ComplexF64`
 inputs. Both runs used the same Popeye node with an Intel Xeon Platinum
 8268 (four Julia threads, one OpenBLAS thread) and an NVIDIA Tesla V100S
@@ -149,7 +165,7 @@ and GPU synchronization. They exclude input construction and transfers.
 Size denotes the leg dimension, or the bond dimension for a matrix product
 state (MPS). Legs are grouped unless marked interleaved.
 
-| Contraction · size | CPU FST | CPU IT | CPU TK | GPU FST | GPU IT | GPU TK |
+| Contraction · size | CPU LT | CPU IT | CPU TK | GPU LT | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Matrix · 256 | **1531** | 1980 | 1890 | **64.22** | 66.49 | 65.85 |
 | MPS · 256 | **3414** | 5750 | 5619 | **138.2** | 140.4 | 140.2 |
@@ -161,16 +177,16 @@ state (MPS). Legs are grouped unless marked interleaved.
 | U(1) matrix · 512 · 8 sectors | 407.0 | 355.7 | **259.1** | **33.24** | 193.6 | 179.1 |
 | U(1) rank 4 · 16 · 4 sectors | 269.9 | 267.8 | **83.84** | **49.22** | 2139 | 151.6 |
 
-On this node, FST had the lowest median CPU time in 31 of 37 cases.
-On the V100S, FST led both other packages on all nine U(1) products.
+On this node, LT had the lowest median CPU time in 31 of 37 cases.
+On the V100S, LT led both other packages on all nine U(1) products.
 The dense results were closer. For example, TensorKit took 130.0 µs
-for the interleaved rank-5 product at dimension 16 and FST took 133.1 µs.
+for the interleaved rank-5 product at dimension 16 and LT took 133.1 µs.
 Small differences can vary across runs.
 
 <details>
 <summary>Dense, grouped legs (16 cases)</summary>
 
-| Contraction · size | CPU FST | CPU IT | CPU TK | GPU FST | GPU IT | GPU TK |
+| Contraction · size | CPU LT | CPU IT | CPU TK | GPU LT | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Matrix · 16 | **1.84** | 2.73 | 2.49 | **30.41** | 32.31 | 31.16 |
 | Matrix · 64 | **33.06** | 34.00 | 34.01 | **40.62** | 42.81 | 41.76 |
@@ -194,7 +210,7 @@ Small differences can vary across runs.
 <details>
 <summary>Dense, interleaved legs (12 cases)</summary>
 
-| Contraction · size | CPU FST | CPU IT | CPU TK | GPU FST | GPU IT | GPU TK |
+| Contraction · size | CPU LT | CPU IT | CPU TK | GPU LT | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
 | MPS · 16 · interleaved | **6.17** | 10.26 | 7.29 | **17.77** | 43.76 | 41.18 |
 | MPS · 64 · interleaved | **144.6** | 168.9 | 157.1 | **28.90** | 53.22 | 49.52 |
@@ -214,7 +230,7 @@ Small differences can vary across runs.
 <details>
 <summary>U(1) charge conservation (9 cases)</summary>
 
-| Contraction · size | CPU FST | CPU IT | CPU TK | GPU FST | GPU IT | GPU TK |
+| Contraction · size | CPU LT | CPU IT | CPU TK | GPU LT | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
 | U(1) matrix · 512 · 2 sectors | 3091 | 3355 | **2948** | **101.7** | 119.5 | 105.0 |
 | U(1) matrix · 512 · 4 sectors | **445.5** | 1042 | 832.5 | **85.34** | 115.5 | 98.87 |
@@ -240,7 +256,7 @@ Small differences can vary across runs.
 From a checkout of this repository, run
 `julia --project=. -e 'using Pkg; Pkg.instantiate()'` and start
 `julia --project=.`. To use the checkout in another Julia environment, run
-`pkg> dev /path/to/FastSimpleTensors.jl` there.
+`pkg> dev /path/to/LabelledTensors.jl` there.
 
 ### Contract two tensors
 
@@ -248,7 +264,7 @@ A shared index tells `*` which dimensions to sum over. Two calls to
 `Index(2)` give distinct indices, even if their dimensions and tags match.
 
 ```julia
-using FastSimpleTensors
+using LabelledTensors
 
 i, j, k = Index(2), Index(3), Index(2)
 A = from_array([1.0 2 3; 4 5 6], (i, j))
@@ -270,7 +286,7 @@ reconstructs the approximation. The error is the discarded fraction of the
 squared norm.
 
 ```julia
-using FastSimpleTensors
+using LabelledTensors
 
 i, j = Index(2), Index(2)
 T = from_array([3.0 0; 0 1], (i, j))
@@ -286,7 +302,7 @@ A graded index has a direction. `dag` reverses it. Each nonzero block has
 equal incoming and outgoing charge. This operator stores two entries.
 
 ```julia
-using FastSimpleTensors
+using LabelledTensors
 
 i = new_index(2; charges = [0, 1], symmetry = "U1")
 j = sim(i)
@@ -307,7 +323,7 @@ a fermionic operator to a matrix.
   The [tensor interface](src/tensor_interface.jl) also provides batched
   contractions and QR factorizations.
 - Load ITensors.jl and use `ITensors.ITensor(T)` or
-  `FastSimpleTensors.Tensor(it)` to convert dense tensors. Both conversions
+  `LabelledTensors.Tensor(it)` to convert dense tensors. Both conversions
   copy the data and preserve shared index IDs and prime levels. Graded
   indices are unsupported by this conversion.
 

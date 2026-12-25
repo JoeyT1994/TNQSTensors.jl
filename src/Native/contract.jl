@@ -263,7 +263,7 @@ function Base.:*(a::Tensor, b::Tensor)
     isempty(b.legs) && return a * TI.scalar(b)
     if isnothing(a.layout) && isnothing(b.layout)
         backend = TI.tensor_backend()
-        backend === :fst && return dense_product(a.data, a.legs, b.data, b.legs)
+        backend === :labelledtensors && return dense_product(a.data, a.legs, b.data, b.legs)
         ca, fa, cb, fb = match_legs(a.legs, b.legs)
         for k in eachindex(ca)
             a.legs[ca[k]].dim == b.legs[cb[k]].dim ||
@@ -442,18 +442,18 @@ charge_position(F::Fusion, c) = (r = searchsorted(F.charges, c); isempty(r) ? 0 
 
 function multiply_blocks!(data::AbstractVector{T}, C::Fusion, a::AbstractVector{T}, A::Fusion, b::AbstractVector{T}, B::Fusion) where {T}
     backend = TI.tensor_backend()
-    backend === :fst && TI.batched_device(data) && return multiply_on_device!(data, C, a, A, b, B)
-    if backend === :fst && T <: LinearAlgebra.BlasFloat && data isa Vector && a isa Vector && b isa Vector
+    backend === :labelledtensors && TI.batched_device(data) && return multiply_on_device!(data, C, a, A, b, B)
+    if backend === :labelledtensors && T <: LinearAlgebra.BlasFloat && data isa Vector && a isa Vector && b isa Vector
         return multiply_cpu!(data, C, a, A, b, B)
     end
     for (k, c) in enumerate(C.charges)
         i, j = charge_position(A, c), charge_position(B, c)
         if i == 0 || j == 0
             fill!(view(data, (C.offsets[k] + 1):C.offsets[k + 1]), 0)
-        elseif backend === :fst
+        elseif backend === :labelledtensors
             block_product!(data, C.offsets[k], a, A.offsets[i], b, B.offsets[j], C.sizes[k]..., A.sizes[i][2])
         else
-            # FST handles fusion and fermion signs. The selected package
+            # LT handles fusion and fermion signs. The selected package
             # composes each pair of matching charge matrices.
             part(x, F, p) = reshape(view(x, (F.offsets[p]+1):F.offsets[p+1]), F.sizes[p])
             product = TI.backend_matmul(Val(backend), part(a,A,i), part(b,B,j))

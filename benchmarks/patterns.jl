@@ -37,10 +37,10 @@ function pattern_ops(p, id, gpu)
     m, n, k = prod(p.left), prod(p.shared), prod(p.right)
     A, B = randn(rng, ComplexF64, m, n), randn(rng, ComplexF64, n, k)
     ref = vec(A * B)
-    l, s, r = map(ds -> map(FST.Index, ds), (p.left, p.shared, p.right))
+    l, s, r = map(ds -> map(LT.Index, ds), (p.left, p.shared, p.right))
     function operand(data, inds, perm)
-        raw = permutedims(reshape(data, map(FST.dim, inds)), perm)
-        return FST.from_array(raw, [inds[j] for j in perm])
+        raw = permutedims(reshape(data, map(LT.dim, inds)), perm)
+        return LT.from_array(raw, [inds[j] for j in perm])
     end
     a = operand(A, (l..., s...), p.pa)
     b = operand(B, (s..., r...), p.pb)
@@ -57,11 +57,11 @@ function pattern_ops(p, id, gpu)
     # TensorKit's index groups are known before timing, as in @tensor.
     ix, iy = (Tuple(p.fa), Tuple(p.ca)), (Tuple(p.cb), Tuple(p.fb))
     iz = (Tuple(1:length(l)), Tuple(length(l)+1:length(l)+length(r)))
-    fst = operation(*, a, b)
+    lt = operation(*, a, b)
     tk = let x=x, y=y, ix=ix, iy=iy, iz=iz
         () -> TK.TensorOperations.tensorcontract(x, ix, false, y, iy, false, iz)
     end
-    ops = (fst, tk)
+    ops = (lt, tk)
     errors = map(ops) do f
         t = f()
         check_storage(t, gpu)
@@ -106,17 +106,17 @@ function measure_shuffled(io, cases, gpu)
         write_pattern(io, p, id, gpu, errors, view(times, :, :, id))
     end
     totals = dropdims(sum(times; dims = 3); dims = 3)
-    @printf("Median sum per pass   FST %.3f  TK %.3f µs\n", median.(eachrow(totals))...)
+    @printf("Median sum per pass   LT %.3f  TK %.3f µs\n", median.(eachrow(totals))...)
 end
 
 function write_pattern(io, p, id, gpu, errors, times)
     device = gpu ? "GPU" : "CPU"
     desc = map(x -> join(x,'x'), (p.left, p.shared, p.right, p.pa, p.pb))
-    for (i, lib) in enumerate(("FastSimpleTensors", "TensorKit"))
+    for (i, lib) in enumerate(("LabelledTensors", "TensorKit"))
         println(io, join((device, id, desc..., lib, errors[i], times[i,:]...), ','))
     end
     flush(io)
-    @printf("%s %2d  FST %8.3f  TK %8.3f µs\n", device, id, median.(eachrow(times))...)
+    @printf("%s %2d  LT %8.3f  TK %8.3f µs\n", device, id, median.(eachrow(times))...)
     flush(stdout)
 end
 

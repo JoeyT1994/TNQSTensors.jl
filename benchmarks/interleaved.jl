@@ -1,19 +1,26 @@
-# CPU comparison against a checkout of FST before the packing change.
+# CPU comparison against a checkout of LT before the packing change.
 # Run from the repo root with --project=benchmarks -t 4 and pass the
 # other checkout's root as the sole argument. See benchmarks/README.md.
-length(ARGS) == 1 || error("Provide the path of the earlier FST checkout.")
+length(ARGS) == 1 || error("Provide the path of the earlier LT checkout.")
 const baseline = abspath(popfirst!(ARGS))
 include("run.jl")
 
 module Previous
 using ..Main: baseline
-include(joinpath(baseline, "src", "FastSimpleTensors.jl"))
+# The pre-packing revision predates the package rename.
+if isfile(joinpath(baseline, "src", "LabelledTensors.jl"))
+    include(joinpath(baseline, "src", "LabelledTensors.jl"))
+    const Library = LabelledTensors
+else
+    include(joinpath(baseline, "src", "FastSimpleTensors.jl"))
+    const Library = FastSimpleTensors
 end
-const Old = Previous.FastSimpleTensors
+end
+const Old = Previous.Library
 
 function compare_interleaved(p)
     A, B, ref = inputs(p)
-    a, b, _ = labelled(p, A, B, fstindex, FST.dag, FST.from_array)
+    a, b, _ = labelled(p, A, B, ltindex, LT.dag, LT.from_array)
     x, y, _ = labelled(p, A, B, (n, q) -> Old.Index(n), Old.dag, Old.from_array)
     ops = (operation(*, x, y), operation(*, a, b))
     for f in ops
@@ -21,7 +28,7 @@ function compare_interleaved(p)
     end
     # Hold the workspace only for the allocation measurement. Timed calls
     # have the same weak cache and GC behavior as standalone products.
-    bytes = FST.TensorInterface.with_kernel_workspace() do
+    bytes = LT.TensorInterface.with_kernel_workspace() do
         map(ops) do f
             f()
             @allocated f()

@@ -1,7 +1,7 @@
 # Run with --project=benchmarks for CPU or --project=benchmarks/gpu for CUDA.
 using LinearAlgebra, Printf, Random, Statistics
 using Adapt: adapt
-import FastSimpleTensors as FST
+import LabelledTensors as LT
 import ITensors as IT
 import TensorKit as TK
 using TensorKit: ⊗
@@ -18,12 +18,12 @@ if mode != "cpu"
     CUDA.allowscalar(false)
 end
 
-const libraries = ("FastSimpleTensors", "ITensors", "TensorKit")
+const libraries = ("LabelledTensors", "ITensors", "TensorKit")
 const rounds = u1_only ? 60 : 15
 
 # Bind the concrete callable and operands before starting any timers.
 operation(f, a, b) = () -> f(a, b)
-storage(t::FST.Tensor) = t.data
+storage(t::LT.Tensor) = t.data
 storage(t::IT.ITensor) = IT.data(t)
 storage(t::TK.TensorMap) = t.data
 
@@ -39,7 +39,7 @@ end
 
 function prepare(p, gpu)
     A, B, expected = inputs(p)
-    a, b, fi = labelled(p, A, B, fstindex, FST.dag, FST.from_array)
+    a, b, fi = labelled(p, A, B, ltindex, LT.dag, LT.from_array)
     x, y, ii = labelled(p, A, B, itindex, IT.dag, (v, legs) -> IT.ITensor(v, legs...))
     u, v = tensormaps(p, A, B)
     operands = (a, b, x, y, u, v)
@@ -50,7 +50,7 @@ function prepare(p, gpu)
     a, b, x, y, u, v = operands
     operations = (operation(*, a, b), operation(*, x, y), operation(tkproduct(p), u, v))
     # Restore canonical leg order only for the untimed correctness check.
-    unpack = (t -> FST.array(t, fi...), t -> IT.array(t, ii...), t -> convert(Array, t))
+    unpack = (t -> LT.array(t, fi...), t -> IT.array(t, ii...), t -> convert(Array, t))
     errors = map(operations, unpack) do f, dense
         t = f()
         check_storage(t, gpu)
@@ -109,7 +109,7 @@ end
 function run_suite(path)
     println("Julia $VERSION on $(first(Sys.cpu_info()).model), $(Threads.nthreads()) Julia threads, $(BLAS.get_num_threads()) BLAS threads")
     println(BLAS.get_config())
-    for m in (FST, IT, TK, IT.NDTensors, TK.TensorOperations)
+    for m in (LT, IT, TK, IT.NDTensors, TK.TensorOperations)
         println(nameof(m), " ", pkgversion(m))
     end
     if mode != "cpu"

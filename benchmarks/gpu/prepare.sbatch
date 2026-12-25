@@ -1,5 +1,5 @@
 #!/bin/bash -l
-#SBATCH --job-name=fst-prepare
+#SBATCH --job-name=lt-prepare
 #SBATCH --partition=gen
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4

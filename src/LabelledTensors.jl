@@ -2,7 +2,7 @@
 Labelled tensors for dense, charge-conserving and fermionic calculations.
 Use `Index` to label tensor legs and `*` to contract common indices.
 """
-module FastSimpleTensors
+module LabelledTensors
 
 include("tensor_interface.jl")
 include("Native/NativeBackend.jl")

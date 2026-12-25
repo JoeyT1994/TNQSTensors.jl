@@ -1,5 +1,5 @@
 #!/bin/bash -l
-#SBATCH --job-name=fst-contract
+#SBATCH --job-name=lt-contract
 #SBATCH --partition=gpu
 #SBATCH --ntasks=1
 #SBATCH --gpus=1

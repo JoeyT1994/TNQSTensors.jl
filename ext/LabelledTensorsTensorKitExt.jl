@@ -1,6 +1,6 @@
-module FastSimpleTensorsTensorKitExt
+module LabelledTensorsTensorKitExt
 
-import FastSimpleTensors.TensorInterface as TI
+import LabelledTensors.TensorInterface as TI
 import TensorKit as TK
 using TensorKit: ⊗
 

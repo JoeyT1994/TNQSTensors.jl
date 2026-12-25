@@ -3,7 +3,7 @@
 mutable struct BackendSetting
     @atomic name::Symbol
 end
-const DEFAULT_BACKEND = BackendSetting(:fst)
+const DEFAULT_BACKEND = BackendSetting(:labelledtensors)
 @static if VERSION >= v"1.11"
     const LOCAL_BACKEND = Base.ScopedValues.ScopedValue(:default)
     local_backend() = LOCAL_BACKEND[]
@@ -14,7 +14,7 @@ else
     scoped_backend(f, name) = task_local_storage(f, BACKEND_KEY, name)
 end
 
-"""Return the active tensor backend as `:fst`, `:itensors` or `:tensorkit`."""
+"""Return the active tensor backend as `:labelledtensors`, `:itensors` or `:tensorkit`."""
 function tensor_backend()
     local_name = local_backend()
     local_name === :default || return local_name
@@ -24,10 +24,11 @@ end
 backend_name(m::Module) = backend_name(nameof(m))
 function backend_name(name::Union{Symbol,AbstractString})
     key = lowercase(string(name))
-    key in ("fst", "fastsimpletensors") && return :fst
+    # Accept the old selector in saved simulation configurations.
+    key in ("labelledtensors", "lt", "fst", "fastsimpletensors") && return :labelledtensors
     pkg = key == "itensors" ? :ITensors : key == "tensorkit" ? :TensorKit :
-        throw(ArgumentError("Unknown backend `$name`. Choose :fst, :itensors or :tensorkit."))
-    ext = Symbol("FastSimpleTensors", pkg, "Ext")
+        throw(ArgumentError("Unknown backend `$name`. Choose :labelledtensors, :itensors or :tensorkit."))
+    ext = Symbol("LabelledTensors", pkg, "Ext")
     isnothing(Base.get_extension(parentmodule(@__MODULE__), ext)) &&
         throw(ArgumentError("Run `import $pkg` before selecting this backend. Add $pkg to your project first if needed."))
     return Symbol(key)

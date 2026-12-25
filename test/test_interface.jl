@@ -34,8 +34,8 @@ end
 end
 
 @testset "Grouped U(1) maps with repeated and unequal sectors" begin
-    TI = FastSimpleTensors.TensorInterface
-    NB = FastSimpleTensors.NativeBackend
+    TI = LabelledTensors.TensorInterface
+    NB = LabelledTensors.NativeBackend
     leg(q) = new_index(length(q); charges = q)
     i, j, k, l, m, n = map(leg, ([0, 1, 0], [-1, 0, 0, 1], [0, 1, 2], [0, -1, 0], [0, 1, 1], [-1, 0, 1]))
     a = random_tensor(ComplexF64, (i, j, dag(k), dag(l)))

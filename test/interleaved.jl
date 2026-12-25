@@ -2,8 +2,8 @@
 module InterleavedTests
 using LinearAlgebra, Random, Test
 using Adapt: adapt
-import FastSimpleTensors as FST
-using FastSimpleTensors: NativeBackend as N, TensorInterface as TI
+import LabelledTensors as LT
+using LabelledTensors: NativeBackend as N, TensorInterface as TI
 
 const gpu = abspath(PROGRAM_FILE) == (@__FILE__) && ARGS == ["gpu"]
 if gpu
@@ -15,10 +15,10 @@ end
 function check(rng, l, s, r, T, U, pa, pb)
     A = randn(rng, T, prod(l), prod(s))
     B = randn(rng, U, prod(s), prod(r))
-    i, j, k = map(ds -> FST.Index.(ds), (l, s, r))
+    i, j, k = map(ds -> LT.Index.(ds), (l, s, r))
     function input(data, legs, p)
-        array = permutedims(reshape(data, FST.dim.(legs)...), p)
-        t = FST.from_array(array, legs[p])
+        array = permutedims(reshape(data, LT.dim.(legs)...), p)
+        t = LT.from_array(array, legs[p])
         return gpu ? adapt(CUDA.CuArray, t) : t
     end
     a, b = input(A, [i; j], pa), input(B, [j; k], pb)

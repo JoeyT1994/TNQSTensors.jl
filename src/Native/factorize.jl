@@ -51,7 +51,7 @@ end
 # LAPACK's divide and conquer can fail to converge where QR iteration succeeds.
 function robust_svd(M)
     backend = TI.tensor_backend()
-    backend === :fst || return TI.backend_svd(Val(backend), M)
+    backend === :labelledtensors || return TI.backend_svd(Val(backend), M)
     try
         return LinearAlgebra.svd(M)
     catch err
@@ -199,7 +199,7 @@ function split_qr(t::Tensor, left, tags)
     B = blocks_of(t, rows, cols)
     factors = map(B.matrices) do M
         backend = TI.tensor_backend()
-        backend === :fst || return TI.backend_qr(Val(backend), M)
+        backend === :labelledtensors || return TI.backend_qr(Val(backend), M)
         F = LinearAlgebra.qr(M)
         k = min(size(F.factors)...)
         thin_q(F, k), LinearAlgebra.triu!(F.factors[1:k, :])

@@ -72,7 +72,7 @@ function labelled(p, A, B, index, dag, wrap)
     return a, b, (l..., dag.(r)...)
 end
 
-fstindex(n, q) = q == 1 ? FST.Index(n) : FST.new_index(n; charges = charges(n, q))
+ltindex(n, q) = q == 1 ? LT.Index(n) : LT.new_index(n; charges = charges(n, q))
 itindex(n, q) = q == 1 ? IT.Index(n) : IT.Index([IT.QN(j) => div(n,q) for j in 0:(q-1)])
 tkspace(n, q) = q == 1 ? TK.ComplexSpace(n) : TK.U1Space((j => div(n,q) for j in 0:(q-1))...)
 

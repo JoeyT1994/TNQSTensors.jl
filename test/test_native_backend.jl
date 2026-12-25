@@ -3,8 +3,8 @@ using LinearAlgebra
 using Random
 using Test
 
-using FastSimpleTensors: NativeBackend as NB, TensorInterface as TI
-using FastSimpleTensors.NativeBackend: Tensor, Index, Sectors, permute, with_arrow
+using LabelledTensors: NativeBackend as NB, TensorInterface as TI
+using LabelledTensors.NativeBackend: Tensor, Index, Sectors, permute, with_arrow
 
 # The contraction of `a` and `b` summed entry by entry.
 function reference(a, b, out)

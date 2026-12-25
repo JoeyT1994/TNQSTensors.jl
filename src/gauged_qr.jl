@@ -95,7 +95,7 @@ function apply_weight!(dest, src, M; take_adjoint = false)
 end
 
 function TI.fused_gauged_qr(ψ::Tensor, right, envs::Vector, cutoff)
-    TI.tensor_backend() === :fst || return nothing
+    TI.tensor_backend() === :labelledtensors || return nothing
     (isempty(envs) || TI.isgraded(ψ)) && return nothing
     setup = fused_setup(ψ, envs)
     isnothing(setup) && return nothing

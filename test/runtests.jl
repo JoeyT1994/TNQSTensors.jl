@@ -1,7 +1,7 @@
-using FastSimpleTensors
+using LabelledTensors
 using Test
 
-@testset "FastSimpleTensors.jl" begin
+@testset "LabelledTensors.jl" begin
     include("test_interface.jl")
     include("test_native_backend.jl")
     include("interleaved.jl")

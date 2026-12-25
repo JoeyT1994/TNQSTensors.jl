@@ -2,7 +2,7 @@
 include("run.jl")
 
 function repeat_small(io)
-    println(io, "family,size,round,FST_us,IT_us,TK_us")
+    println(io, "family,size,round,LT_us,IT_us,TK_us")
     rng = Xoshiro(492)
     cases = [p for p in problems() if p.layout != :grouped &&
         prod(p.left) * prod(p.shared) * prod(p.right) <= 2^20]

@@ -1,10 +1,10 @@
 # Batched kernels on CUDA devices: with CUDA.jl loaded, gate layers and belief propagation on a
 # CUDA state run one cuBLAS call per batch of site tensors.
-module FastSimpleTensorsCUDAExt
+module LabelledTensorsCUDAExt
 
 using CUDA: CUDA, CuArray
 using LinearAlgebra: BlasFloat
-import FastSimpleTensors.TensorInterface as TI
+import LabelledTensors.TensorInterface as TI
 
 TI.batched_device(::CuArray) = true
 # similar(::CuArray, ...) allocates in the active CUDA context.

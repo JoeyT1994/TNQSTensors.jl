@@ -2,8 +2,8 @@
 using Test, LinearAlgebra, Random
 using Adapt: adapt
 import CUDA, ITensors, TensorKit
-import FastSimpleTensors as FST
-using FastSimpleTensors: TensorInterface as TI
+import LabelledTensors as LT
+using LabelledTensors: TensorInterface as TI
 
 CUDA.functional() || error("GPU tests require a CUDA device")
 CUDA.allowscalar(false)
@@ -11,14 +11,14 @@ CUDA.allowscalar(false)
 function check_result(t, ref)
     @test t.data isa CUDA.CuArray
     @test eltype(t) == eltype(ref)
-    @test FST.to_cpu(t) ≈ ref
+    @test LT.to_cpu(t) ≈ ref
 end
 
 function check_backend(name, T)
     rng = Xoshiro(919)
-    i, j, k, l = FST.Index.((18, 2, 7, 6))
-    a = FST.random_tensor(rng, T, [i,k,j])
-    b = FST.random_tensor(rng, T, [l,k])
+    i, j, k, l = LT.Index.((18, 2, 7, 6))
+    a = LT.random_tensor(rng, T, [i,k,j])
+    b = LT.random_tensor(rng, T, [l,k])
     ref = a*b
     scalar_ref = a*a
     x, y = adapt(CUDA.CuArray,a), adapt(CUDA.CuArray,b)
@@ -41,10 +41,10 @@ function check_backend(name, T)
         end
     end
     @testset "U(1)" begin
-        leg() = FST.new_index(6; charges=[0,0,1,1,1,2])
+        leg() = LT.new_index(6; charges=[0,0,1,1,1,2])
         i,j,k,l,m,n = ntuple(_ -> leg(),6)
-        a = FST.random_tensor(rng, T, [i,j,FST.dag(k),FST.dag(l)])
-        b = FST.random_tensor(rng, T, [k,l,FST.dag(m),FST.dag(n)])
+        a = LT.random_tensor(rng, T, [i,j,LT.dag(k),LT.dag(l)])
+        b = LT.random_tensor(rng, T, [k,l,LT.dag(m),LT.dag(n)])
         ref = a*b
         TI.with_tensor_backend(name) do
             check_result(adapt(CUDA.CuArray,a)*adapt(CUDA.CuArray,b), ref)
@@ -53,10 +53,10 @@ function check_backend(name, T)
 end
 
 @testset "Backend selection on CUDA" begin
-    @testset "$name $T" for name in (:fst,:itensors,:tensorkit), T in (ComplexF64, ComplexF32)
+    @testset "$name $T" for name in (:labelledtensors,:itensors,:tensorkit), T in (ComplexF64, ComplexF32)
         println("Testing $name $T")
         flush(stdout)
         check_backend(name,T)
     end
-    @test TI.tensor_backend() === :fst
+    @test TI.tensor_backend() === :labelledtensors
 end

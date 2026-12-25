@@ -1,13 +1,13 @@
-module FastSimpleTensorsITensorsExt
+module LabelledTensorsITensorsExt
 
 import ITensors as IT
-import FastSimpleTensors as FST
-using FastSimpleTensors: TensorInterface as TI
+import LabelledTensors as LT
+using LabelledTensors: TensorInterface as TI
 
 # Reuse the ID so neighbours converted in separate calls still share a bond.
 tag_symbols(tags) = Symbol.(split(IT.TagSets.tagstring(tags), ','; keepempty = false))
 
-function IT.Index(i::FST.Index)
+function IT.Index(i::LT.Index)
     TI.isgraded(i) && throw(ArgumentError("Only ungraded indices can be converted to ITensors."))
     tags = IT.TagSet(join(TI.tags(i), ','))
     issetequal(tag_symbols(tags), TI.tags(i)) ||
@@ -15,23 +15,23 @@ function IT.Index(i::FST.Index)
     return IT.Index(i.id, TI.dim(i), IT.Neither, tags, TI.plev(i))
 end
 
-function FST.Index(i::IT.Index)
+function LT.Index(i::IT.Index)
     IT.hasqns(i) && throw(ArgumentError("Cannot convert an ITensors QN index to a dense index."))
-    return FST.Index(IT.id(i), IT.plev(i), IT.dim(i), tag_symbols(IT.tags(i)))
+    return LT.Index(IT.id(i), IT.plev(i), IT.dim(i), tag_symbols(IT.tags(i)))
 end
 
-function IT.ITensor(t::FST.Tensor)
+function IT.ITensor(t::LT.Tensor)
     is = IT.Index.(TI.inds(t))
     return IT.ITensor(eltype(t), TI.array(t), is)
 end
 
-function FST.Tensor(t::IT.ITensor)
-    is = FST.Index.(IT.inds(t))
+function LT.Tensor(t::IT.ITensor)
+    is = LT.Index.(IT.inds(t))
     return TI.wrap_array(copy(IT.array(t)), is)
 end
 
 const Backend = Val{:itensors}
-# Match by the same ID and prime level as FST. Tags are display metadata
+# Match by the same ID and prime level as LT. Tags are display metadata
 # here and need not fit ITensors' tag constraints.
 label(i) = IT.Index(i.id, TI.dim(i), IT.Neither, IT.TagSet(), TI.plev(i))
 function TI.backend_contract(::Backend, a, b, ca, fa, cb, fb)

@@ -2,8 +2,8 @@
 using LinearAlgebra
 using Random
 using Test
-using FastSimpleTensors: TensorInterface as TI
-using FastSimpleTensors.TensorInterface: batched_mul, batched_qr!, batched_thin_qr!
+using LabelledTensors: TensorInterface as TI
+using LabelledTensors.TensorInterface: batched_mul, batched_qr!, batched_thin_qr!
 
 @testset "Batched kernels" begin
     Random.seed!(1)

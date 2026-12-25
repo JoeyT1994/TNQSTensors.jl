@@ -1,7 +1,7 @@
 # Apple M5 Max contraction comparison
 
 Each time is a median in microseconds over 15 calls after warm-up. The
-ratio divides the old FST median by the new one. Values above 1 mean
+ratio divides the old LT median by the new one. Values above 1 mean
 the new run was faster. Small differences include run-to-run variation.
 These are separate runs on the same machine with the same cases, Julia
 1.12.7, four Julia threads, one OpenBLAS thread, ITensors 0.9.32 and
@@ -12,7 +12,7 @@ TensorKit 0.17.2. IT and TK are from the new run.
 
 ## Grouped dense
 
-| Contraction | FST 0.1.0 | FST 0.1.1 | Ratio | IT | TK |
+| Contraction | LT 0.1.0 | LT 0.1.1 | Ratio | IT | TK |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Matrix · 16 | 2.58 | 1.17 | 2.22× | 1.58 | 1.46 |
 | Matrix · 64 | 51.83 | 53.25 | 0.97× | 53.71 | 53.62 |
@@ -33,7 +33,7 @@ TensorKit 0.17.2. IT and TK are from the new run.
 
 ## Interleaved dense
 
-| Contraction | FST 0.1.0 | FST 0.1.1 | Ratio | IT | TK |
+| Contraction | LT 0.1.0 | LT 0.1.1 | Ratio | IT | TK |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | MPS · 16 | 6.08 | 4.92 | 1.24× | 4.92 | 5.46 |
 | MPS · 64 | 179.83 | 176.96 | 1.02× | 174.38 | 174.46 |
@@ -50,7 +50,7 @@ TensorKit 0.17.2. IT and TK are from the new run.
 
 ## U(1)
 
-| Contraction | FST 0.1.0 | FST 0.1.1 | Ratio | IT | TK |
+| Contraction | LT 0.1.0 | LT 0.1.1 | Ratio | IT | TK |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Matrix · 512 · 2 sectors | 5204.71 | 5281.25 | 0.99× | 5375.04 | 5282.17 |
 | Matrix · 512 · 4 sectors | 1320.46 | 1328.67 | 0.99× | 1341.08 | 1323.12 |

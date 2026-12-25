@@ -1,4 +1,4 @@
-name = "FastSimpleTensors"
+name = "LabelledTensors"
 uuid = "4389ff24-0f00-45c5-927a-6ff67b091965"
 authors = ["JoeyT1994 <jtindall@flatironinstitute.org>", "and contributors"]
 version = "0.1.1"
@@ -15,9 +15,9 @@ CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
 ITensors = "9136182c-28ba-11e9-034c-db9fb085ebd5"
 
 [extensions]
-FastSimpleTensorsTensorKitExt = "TensorKit"
-FastSimpleTensorsCUDAExt = "CUDA"
-FastSimpleTensorsITensorsExt = "ITensors"
+LabelledTensorsTensorKitExt = "TensorKit"
+LabelledTensorsCUDAExt = "CUDA"
+LabelledTensorsITensorsExt = "ITensors"
 
 [compat]
 TensorKit = "0.17"
