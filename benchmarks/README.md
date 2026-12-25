@@ -2,15 +2,18 @@
 
 ## Factorizations
 
-[Xeon and V100S samples](results/popeye-factorizations.csv) ·
-[Apple M5 Max samples](results/m5-max-factorizations.csv)
+[Current Xeon and V100S samples](results/popeye-compact-factorizations.csv) ·
+[Current Apple M5 Max samples](results/m5-max-compact-factorizations.csv)
 
-Popeye job `2557525` ran commit `ca3ed37` on an Intel Xeon Platinum 8268
-and a Tesla V100S PCIe 32 GB. Both devices used Julia 1.12.7, four Julia
-threads, one BLAS thread, LabelledTensors 0.1.2, ITensors 0.9.34 and
-TensorKit 0.17.5. The GPU used CUDA.jl 6.6.0. Inputs were already on the
-device when timing began. The M5 Max run used ITensors 0.9.32 and
-TensorKit 0.17.2. Compare library timings within each run.
+Popeye job `2557583` ran LT commit `72b2528` on an Intel Xeon Platinum
+8268 and a Tesla V100S PCIe 32 GB. Both devices used Julia 1.12.7, four
+Julia threads, one BLAS thread, ITensors 0.9.34 and TensorKit 0.17.5.
+The GPU used CUDA.jl 6.6.0. The M5 Max run used the same Julia and thread
+settings with ITensors 0.9.32 and TensorKit 0.17.2. The LT package version
+remained 0.1.2 across the implementation changes. The earlier results
+at `ca3ed37` are available for [Popeye](results/popeye-factorizations.csv)
+and [M5 Max](results/m5-max-factorizations.csv). Use the paired measurements
+below to compare revisions under the same conditions.
 
 Run the three libraries side by side with the same input coefficients and
 the same split into rows and columns. From the repository root, run
@@ -44,6 +47,49 @@ the charge-conserving case.
 - Two warm-ups precede 15 timed calls per library with rotating order.
   GPU calls synchronize before and after the operation. The report uses
   medians in microseconds. All samples and errors are in the CSV.
+
+### Implementation and thread settings
+
+The default CPU QR uses LAPACK reflectors directly on small panels and
+large near-square matrices. Other shapes retain Julia’s QR implementation.
+For charge blocks, native QR and SVD may use Julia threads when BLAS uses
+one thread. User-supplied factorization callbacks still run in charge order.
+The library leaves the BLAS thread count unchanged.
+
+On CUDA, dense QR uses a single Householder kernel when both dimensions
+are at most 32. Larger splits use cuSOLVER. QR on medium charge blocks
+can use up to four task-local CUDA streams. SVD uses cuSOLVER’s batched
+Jacobi routine for eligible small matrices and the default solver for
+larger ones. The existing CPU fallback for small graded splits applies
+when every block has a smaller dimension below 128. The four 128 × 128
+blocks measured here stay on the GPU.
+
+### Comparing two revisions
+
+[Paired Xeon and V100S samples](results/popeye-paired-factors.csv) ·
+[Paired M5 Max samples](results/m5-max-paired-factors.csv)
+
+`compare_factors.jl` loads a local archive of `f74c625` in a separate
+module alongside the current package. Both versions factorize the same
+seeded inputs. Each QR and compact SVD must return factors on the input
+device and reconstruct the original matrix to relative error below
+`1e-11`. After three warm-ups per version, the script measures 18 pairs
+and alternates which version goes first. GPU timings synchronize the
+device on both sides of each call. The reported speedup divides the
+previous median by the current median. The three-library comparison runs
+separately, so its medians can differ.
+
+```sh
+old=$(mktemp -d)
+git archive f74c625 src ext | tar -xf - -C "$old"
+OPENBLAS_NUM_THREADS=1 julia --project=benchmarks -t 4 benchmarks/compare_factors.jl cpu paired.csv "$old"
+```
+
+For CPU and GPU on the same machine, use `--project=benchmarks/gpu` and
+`both`. Run the numerical CUDA tests separately with
+`julia --project=benchmarks/gpu -t 4 test/factorizations.jl gpu`. These
+cover both precisions, real and complex inputs, rank deficiency, extreme
+QR scales, rectangular shapes, truncation and unequal charge blocks.
 
 ## Pairwise tensor contractions
 

@@ -36,133 +36,161 @@ use `pkg> dev /path/to/LabelledTensors.jl` and restart Julia after the rename.
 
 ## Factorization benchmarks
 
-LabelledTensors (LT), ITensors (IT) and TensorKit (TK) each factorized the
-same eight `ComplexF64` inputs with their own APIs. On Popeye, LT had the
-lowest median in 21 of 24 comparisons on the Xeon and 11 of 24 on the
-V100S. TensorKit led all eight GPU QR cases. LT led all eight GPU
-half-rank SVD cases. Compact SVD on the GPU was effectively tied between
-LT and TensorKit.
+LabelledTensors (LT), ITensors (IT) and TensorKit (TK) each factorized
+the same eight `ComplexF64` inputs using their own APIs. LT had the lowest
+median QR time on all eight inputs on the Xeon, M5 Max and V100S.
+On the V100S, TensorKit took 2.43× as long for 32 × 32 QR and 1.50× as
+long for four-sector QR. The other six GPU QR differences between LT and
+TensorKit were under 2.5% and may vary between runs.
 
-**When does the GPU help?** For LT on a dense 512 × 512 matrix, QR fell
-from 34.23 ms to 3.81 ms (8.97×) and compact SVD from 149.48 ms to
-64.67 ms (2.31×). With the same matrix dimensions split into four U(1)
-sectors, compact SVD took 15.78 ms on the CPU and 38.29 ms on the GPU.
-The Xeon was faster for both SVD variants on seven of the eight inputs.
+**When does the GPU help?** With inputs already on the device, the V100S
+beat the Xeon in seven of eight LT QR cases. Dense 512 × 512 QR took
+3.76 ms on the GPU and 29.36 ms on the CPU (7.8×). At 32 × 32, the CPU
+was faster at 58 μs versus 126 μs. For compact SVD the GPU was faster
+only on the dense 512 × 512 input, taking 65.08 ms versus 147.29 ms.
+With four U(1) sectors the CPU took 8.12 ms and the GPU took 38.75 ms.
 
 | Operation | Xeon IT/LT | Xeon TK/LT | V100S IT/LT | V100S TK/LT | M5 Max IT/LT | M5 Max TK/LT |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Compact QR | 1.222× | 1.221× | 1.057× | 0.985× | 1.039× | 1.060× |
-| Compact SVD | 1.078× | 1.023× | 1.007× | 1.000× | 1.029× | 1.008× |
-| Half-rank SVD | 1.074× | 1.028× | 1.006× | 1.038× | 1.024× | 1.010× |
+| Compact QR | 1.446× | 1.414× | 1.086× | 1.014× | 1.173× | 1.200× |
+| Compact SVD | 1.080× | 1.030× | 1.006× | 1.000× | 1.034× | 1.009× |
+| Half-rank SVD | 1.066× | 1.031× | 1.007× | 1.038× | 1.027× | 1.017× |
 
-Ratios above one favor LT. For each input we divided the other library’s
-median time by LT’s, then took the median of the eight ratios. Small gaps
-can vary between runs. Tables below show **microseconds per call** with
-the lowest median in bold for each device.
+Ratios above one favor LT. We divided the median time for ITensors
+or TensorKit by LT’s median on each input, then took the median of those
+eight ratios. The tables below show **microseconds per call** with the
+lowest median in bold for each device.
 
 <details>
-<summary>Paired CPU and GPU timings · Xeon Platinum 8268 and Tesla V100S 32 GB</summary>
+<summary>Changes since f74c625 · previous time divided by current time</summary>
 
-Julia 1.12.7, four Julia threads, one BLAS thread, LT 0.1.2, IT 0.9.34,
+In a separate run, we alternated LT revisions `f74c625` and `72b2528`
+on identical inputs in one process for 18 pairs. With four Julia threads
+and single-threaded BLAS, independent charge blocks can run concurrently.
+On the M5 Max this reduced U(1) SVD from 10.50 ms to 3.40 ms. A single
+GPU kernel now handles QR up to 32 × 32, reducing that case from 307 μs
+to 122 μs. Running four independent QR blocks on separate CUDA streams
+reduced the 512 × 512 U(1) case from 4.39 ms to 2.57 ms. Larger dense GPU
+SVD times were essentially unchanged.
+
+| Input | Xeon QR | V100S QR | M5 Max QR | Xeon SVD | V100S SVD | M5 Max SVD |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 × 32 | 1.808× | 2.523× | 2.038× | 1.010× | 1.334× | 0.989× |
+| 128 × 128 | 1.009× | 1.029× | 1.015× | 1.000× | 1.001× | 0.990× |
+| 512 × 512 | 1.187× | 1.012× | 1.197× | 1.024× | 0.998× | 1.001× |
+| MPS | 1.007× | 1.040× | 1.011× | 1.005× | 1.000× | 0.999× |
+| Wide | 1.000× | 1.026× | 1.005× | 0.996× | 1.000× | 0.999× |
+| Rank 4 grouped | 1.128× | 1.024× | 1.131× | 0.986× | 1.001× | 1.000× |
+| Rank 4 interleaved | 1.128× | 1.018× | 1.125× | 0.993× | 1.000× | 1.003× |
+| U(1) · 4 sectors | 1.420× | 1.710× | 1.689× | 2.469× | 1.000× | 3.087× |
+
+[Paired Xeon and V100S samples](benchmarks/results/popeye-paired-factors.csv) ·
+[Paired M5 Max samples](benchmarks/results/m5-max-paired-factors.csv)
+
+</details>
+
+<details>
+<summary>CPU and GPU timings · Xeon Platinum 8268 and Tesla V100S 32 GB</summary>
+
+Julia 1.12.7, four Julia threads, one BLAS thread, IT 0.9.34,
 TK 0.17.5 and CUDA.jl 6.6.0. Both devices ran on the same node.
-All 144 relative reconstruction errors were below 1.48 × 10⁻¹⁴.
+All 144 relative reconstruction errors were below 1.59 × 10⁻¹⁴.
 
 ### QR
 
 | Input · matrix shape | CPU LT | CPU IT | CPU TK | GPU LT | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Matrix · 32 × 32 | **98.48** | 125.9 | 106.1 | 322.1 | 372.6 | **307.9** |
-| Matrix · 128 × 128 | **1512** | 2057 | 1807 | 1303 | 1358 | **1285** |
-| Matrix · 512 × 512 | **34231** | 40279 | 41411 | 3815 | 4095 | **3785** |
-| MPS · 256 × 128 | **2098** | 2582 | 2646 | 783.9 | 870.0 | **760.9** |
-| Wide · 128 × 256 | **1704** | 2048 | 2147 | 1157 | 1230 | **1136** |
-| Rank 4 · 256 × 256 · grouped | **6006** | 7526 | 7403 | 1543 | 1623 | **1525** |
-| Rank 4 · 256 × 256 · interleaved | **6302** | 7455 | 7912 | 1556 | 1623 | **1535** |
-| U(1) · 512 × 512 · 4 sectors | **5317** | 6451 | 6111 | 4325 | 4508 | **4254** |
+| Matrix · 32 × 32 | **58.07** | 135.8 | 111.2 | **125.6** | 371.2 | 305.6 |
+| Matrix · 128 × 128 | **1425** | 1957 | 1758 | **1328** | 1419 | 1346 |
+| Matrix · 512 × 512 | **29362** | 42437 | 41746 | **3757** | 3992 | 3771 |
+| MPS · 256 × 128 | **2561** | 3706 | 3104 | **742.5** | 859.2 | 759.3 |
+| Wide · 128 × 256 | **1686** | 2047 | 2136 | **1124** | 1229 | 1134 |
+| Rank 4 · 256 × 256 · grouped | **5798** | 8961 | 8202 | **1505** | 1622 | 1521 |
+| Rank 4 · 256 × 256 · interleaved | **5407** | 7330 | 7644 | **1512** | 1614 | 1533 |
+| U(1) · 512 × 512 · 4 sectors | **3900** | 6333 | 6047 | **2870** | 4599 | 4304 |
 
 ### SVD
 
 | Input · matrix shape | CPU LT | CPU IT | CPU TK | GPU LT | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Matrix · 32 × 32 | 231.4 | 263.0 | **223.8** | 2295 | 2368 | **2291** |
-| Matrix · 128 × 128 | **4669** | 5293 | 4827 | 9563 | 9635 | **9562** |
-| Matrix · 512 × 512 | **149475** | 152307 | 150212 | **64671** | 64768 | 64704 |
-| MPS · 256 × 128 | **7137** | 7666 | 7321 | 11337 | 11491 | **11270** |
-| Wide · 128 × 256 | **7722** | 8188 | 7953 | 11319 | 11384 | **11317** |
-| Rank 4 · 256 × 256 · grouped | **20272** | 21938 | 20702 | 23824 | 23918 | **23790** |
-| Rank 4 · 256 × 256 · interleaved | **20283** | 22182 | 21120 | **23772** | 23882 | 23791 |
-| U(1) · 512 × 512 · 4 sectors | 15780 | 16771 | **15502** | **38291** | 38597 | 38323 |
+| Matrix · 32 × 32 | 226.6 | 265.6 | **217.3** | **1731** | 2401 | 2312 |
+| Matrix · 128 × 128 | **4273** | 4861 | 4459 | **9946** | 10025 | 9952 |
+| Matrix · 512 × 512 | **147290** | 154729 | 149712 | **65082** | 65228 | 65142 |
+| MPS · 256 × 128 | **7288** | 7850 | 7531 | 12111 | 12288 | **12037** |
+| Wide · 128 × 256 | **7713** | 8172 | 7917 | 11530 | 11601 | **11438** |
+| Rank 4 · 256 × 256 · grouped | **20401** | 22091 | 20758 | **24074** | 24217 | 24096 |
+| Rank 4 · 256 × 256 · interleaved | **20255** | 21822 | 21108 | **24040** | 24183 | 24042 |
+| U(1) · 512 × 512 · 4 sectors | **8117** | 19913 | 15951 | 38753 | 39016 | **38745** |
 
 ### Half-rank SVD
 
 | Input · matrix shape | CPU LT | CPU IT | CPU TK | GPU LT | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Matrix · 32 × 32 | 247.4 | 273.4 | **242.3** | **2340** | 2408 | 2800 |
-| Matrix · 128 × 128 | **4668** | 5200 | 4980 | **9595** | 9680 | 10089 |
-| Matrix · 512 × 512 | **147847** | 151912 | 149606 | **64722** | 64879 | 65240 |
-| MPS · 256 × 128 | **7166** | 7676 | 7464 | **11286** | 11401 | 11771 |
-| Wide · 128 × 256 | **8371** | 8749 | 8621 | **11502** | 11549 | 11980 |
-| Rank 4 · 256 × 256 · grouped | **20357** | 21939 | 20872 | **23834** | 23956 | 24318 |
-| Rank 4 · 256 × 256 · interleaved | **20363** | 21915 | 21423 | **23818** | 23930 | 24310 |
-| U(1) · 512 × 512 · 4 sectors | **16775** | 17749 | 17077 | **38542** | 38837 | 39831 |
+| Matrix · 32 × 32 | 231.3 | 260.1 | **228.2** | **1761** | 2445 | 2840 |
+| Matrix · 128 × 128 | **4409** | 4838 | 4616 | **9699** | 9782 | 10194 |
+| Matrix · 512 × 512 | **148982** | 155477 | 151096 | **65198** | 65283 | 65686 |
+| MPS · 256 × 128 | **7143** | 7654 | 7473 | **11498** | 11628 | 11991 |
+| Wide · 128 × 256 | **7783** | 8154 | 7996 | **11577** | 11644 | 12041 |
+| Rank 4 · 256 × 256 · grouped | **20731** | 22002 | 21382 | **24108** | 24249 | 24599 |
+| Rank 4 · 256 × 256 · interleaved | **20533** | 21735 | 21161 | **23998** | 24132 | 24496 |
+| U(1) · 512 × 512 · 4 sectors | **7255** | 16573 | 15847 | **38873** | 39227 | 40244 |
 
 </details>
 
 <details>
 <summary>CPU timings · Apple M5 Max</summary>
 
-Julia 1.12.7, four Julia threads, one OpenBLAS thread, LT 0.1.2,
-IT 0.9.32 and TK 0.17.2. LT led 21 of 24 comparisons. TensorKit led
-all three on the 32 × 32 matrix. All relative reconstruction errors
-were below 7.32 × 10⁻¹⁵.
+Julia 1.12.7, four Julia threads, one OpenBLAS thread, IT 0.9.32
+and TK 0.17.2. All 72 relative reconstruction errors were below
+7.32 × 10⁻¹⁵.
 
 ### QR
 
 | Input · matrix shape | CPU LT | CPU IT | CPU TK |
 | :--- | ---: | ---: | ---: |
-| Matrix · 32 × 32 | 52.21 | 73.58 | **49.42** |
-| Matrix · 128 × 128 | **915.4** | 999.7 | 1001 |
-| Matrix · 512 × 512 | **41754** | 42101 | 42858 |
-| MPS · 256 × 128 | **2111** | 2194 | 2241 |
-| Wide · 128 × 256 | **1386** | 1435 | 1505 |
-| Rank 4 · 256 × 256 · grouped | **5906** | 6089 | 6227 |
-| Rank 4 · 256 × 256 · interleaved | **6058** | 6297 | 6413 |
-| U(1) · 512 × 512 · 4 sectors | **3668** | 4208 | 3901 |
+| Matrix · 32 × 32 | **24.42** | 69.54 | 49.17 |
+| Matrix · 128 × 128 | **876.1** | 965.1 | 959.0 |
+| Matrix · 512 × 512 | **33778** | 40967 | 41697 |
+| MPS · 256 × 128 | **2036** | 2147 | 2180 |
+| Wide · 128 × 256 | **1342** | 1375 | 1449 |
+| Rank 4 · 256 × 256 · grouped | **5128** | 6063 | 6149 |
+| Rank 4 · 256 × 256 · interleaved | **5208** | 6058 | 6251 |
+| U(1) · 512 × 512 · 4 sectors | **2053** | 3877 | 3754 |
 
 ### SVD
 
 | Input · matrix shape | CPU LT | CPU IT | CPU TK |
 | :--- | ---: | ---: | ---: |
-| Matrix · 32 × 32 | 105.0 | 128.5 | **99.04** |
-| Matrix · 128 × 128 | **2718** | 2818 | 2727 |
-| Matrix · 512 × 512 | **130878** | 133090 | 131907 |
-| MPS · 256 × 128 | **5947** | 6054 | 6028 |
-| Wide · 128 × 256 | **6305** | 6458 | 6322 |
-| Rank 4 · 256 × 256 · grouped | **19347** | 19958 | 19506 |
-| Rank 4 · 256 × 256 · interleaved | **19462** | 19989 | 19710 |
-| U(1) · 512 × 512 · 4 sectors | **10722** | 11215 | 10848 |
+| Matrix · 32 × 32 | 94.29 | 112.5 | **90.29** |
+| Matrix · 128 × 128 | **2607** | 2722 | 2625 |
+| Matrix · 512 × 512 | **127267** | 129328 | 128151 |
+| MPS · 256 × 128 | **5779** | 5912 | 5840 |
+| Wide · 128 × 256 | 6143 | 6281 | **6125** |
+| Rank 4 · 256 × 256 · grouped | **18896** | 19549 | 19091 |
+| Rank 4 · 256 × 256 · interleaved | **18901** | 19527 | 19304 |
+| U(1) · 512 × 512 · 4 sectors | **3382** | 11101 | 10635 |
 
 ### Half-rank SVD
 
 | Input · matrix shape | CPU LT | CPU IT | CPU TK |
 | :--- | ---: | ---: | ---: |
-| Matrix · 32 × 32 | 100.4 | 116.9 | **93.92** |
-| Matrix · 128 × 128 | **2693** | 2762 | 2728 |
-| Matrix · 512 × 512 | **131608** | 133035 | 132357 |
-| MPS · 256 × 128 | **5968** | 6081 | 6028 |
-| Wide · 128 × 256 | **6315** | 6435 | 6339 |
-| Rank 4 · 256 × 256 · grouped | **19448** | 19961 | 19656 |
-| Rank 4 · 256 × 256 · interleaved | **19473** | 19919 | 19851 |
-| U(1) · 512 × 512 · 4 sectors | **10776** | 11148 | 10908 |
+| Matrix · 32 × 32 | 95.21 | 113.2 | **92.67** |
+| Matrix · 128 × 128 | **2587** | 2641 | 2649 |
+| Matrix · 512 × 512 | **127606** | 129467 | 128805 |
+| MPS · 256 × 128 | **5780** | 5851 | 5897 |
+| Wide · 128 × 256 | **6129** | 6277 | 6183 |
+| Rank 4 · 256 × 256 · grouped | **18890** | 19611 | 19178 |
+| Rank 4 · 256 × 256 · interleaved | **18995** | 19548 | 19343 |
+| U(1) · 512 × 512 · 4 sectors | **3334** | 11016 | 10874 |
 
 </details>
 
-We timed 15 calls after two warm-ups. For half-rank SVD the reference
-is the optimal rank-limited approximation. Each CSV includes the samples
-and reconstruction errors.
+We timed 15 calls per library after two warm-ups, rotating library order.
+For half-rank SVD we checked the factors against an independent optimal
+rank-limited approximation.
 
-[Xeon and V100S data](benchmarks/results/popeye-factorizations.csv) ·
-[M5 Max data](benchmarks/results/m5-max-factorizations.csv) ·
+[Xeon and V100S data](benchmarks/results/popeye-compact-factorizations.csv) ·
+[M5 Max data](benchmarks/results/m5-max-compact-factorizations.csv) ·
 [Method and reproduction instructions](benchmarks/README.md#factorizations)
 
 ## Contraction benchmarks
