@@ -205,6 +205,46 @@ end
         @test TI.scalar(TI.random_tensor(Float64, [TI.charge_leg(3)])) == 0
     end
 
+    @testset "U(1) products with unequal and missing charge blocks" begin
+        # Charge 2 occurs on both output legs but not on the shared leg.
+        # The other two products are large enough to run concurrently.
+        function leg(n, m, q)
+            charges = [fill(-1, n); zeros(Int, m); fill(q, 4)]
+            return TI.new_index(length(charges); charges)
+        end
+        for T in (Float32, Float64, ComplexF32, ComplexF64)
+            i, k, j = leg(96, 88, 2), leg(100, 96, 1), leg(104, 84, 2)
+            a = TI.random_tensor(T, [i, TI.dag(k)])
+            b = TI.random_tensor(T, [k, TI.dag(j)])
+            ref = TI.array(a) * TI.array(b)
+            c = a * b
+            @test TI.array(c) ≈ ref
+            @test iszero(TI.array(c)[end-3:end, end-3:end])
+            a.data .*= 2
+            jobs = [Threads.@spawn(a * b) for _ in 1:2]
+            @test all(job -> TI.array(fetch(job)) ≈ 2 .* ref, jobs)
+            @test TI.array(c) ≈ ref
+        end
+    end
+
+    @testset "U(1) fusions across labels, layouts and different splits" begin
+        # Identical input spaces can contract over either one or two indices.
+        for q in (1, 2, 1), interleaved in (false, true)
+            i, j, k, l, m, n, r = (TI.new_index(4; charges = [-1,0,0,1]) for _ in 1:7)
+            left = q == 1 ? [i, j, TI.dag(k)] : [i, j]
+            shared = q == 1 ? [l] : [k, l]
+            right = q == 1 ? [r, TI.dag(m), TI.dag(n)] : [TI.dag(m), TI.dag(n)]
+            ia, ib = [left; TI.dag.(shared)], [shared; right]
+            a = TI.random_tensor(Float64, interleaved ? ia[[1,4,2,3]] : ia)
+            b = TI.random_tensor(ComplexF64, interleaved ? ib[[3,2,1,4]] : ib)
+            A = reshape(TI.array(a, ia...), :, 4^q)
+            B = reshape(TI.array(b, ib...), 4^q, :)
+            c = a * b
+            @test eltype(c) == ComplexF64
+            @test TI.array(c, left..., right...) ≈ reshape(A * B, fill(4, 8 - 2q)...)
+        end
+    end
+
     # What a GPU runs in a contraction, here on arrays of the CPU
     @testset "Kernels for a device, $symmetry" for symmetry in ("U1", "fU1")
         leg() = with_arrow(TI.new_index(6; charges = rand(-1:1, 6), symmetry), rand(Bool))

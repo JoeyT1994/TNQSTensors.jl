@@ -8,7 +8,9 @@ using TensorKit: ⊗
 
 include("problems.jl")
 
-const mode = get(ARGS, 1, "cpu")
+const u1_only = "--u1" in ARGS
+const suite_args = filter(!=("--u1"), ARGS)
+const mode = get(suite_args, 1, "cpu")
 mode in ("cpu", "gpu", "both") || error("Choose cpu, gpu or both")
 if mode != "cpu"
     import CUDA
@@ -17,7 +19,7 @@ if mode != "cpu"
 end
 
 const libraries = ("FastSimpleTensors", "ITensors", "TensorKit")
-const rounds = 15
+const rounds = u1_only ? 60 : 15
 
 # Bind the concrete callable and operands before starting any timers.
 operation(f, a, b) = () -> f(a, b)
@@ -115,16 +117,17 @@ function run_suite(path)
     end
     println("Times in order: ", join(libraries, ", "))
     flush(stdout)
+    cases = u1_only ? filter(p -> p.sectors > 1, problems()) : problems()
     devices = mode == "both" ? (false, true) : (mode == "gpu",)
     open(path, "w") do io
         println(io, "device,family,size,sectors,layout,library,relative_error,", join(("us_$r" for r in 1:rounds), ','))
-        for gpu in devices, p in problems()
+        for gpu in devices, p in cases
             measure(io, p, gpu)
         end
     end
-    println("Validated $(3 * length(problems()) * length(devices)) results. Samples in $path")
+    println("Validated $(3 * length(cases) * length(devices)) results. Samples in $path")
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    run_suite(get(ARGS, 2, "contractions.csv"))
+    run_suite(get(suite_args, 2, "contractions.csv"))
 end

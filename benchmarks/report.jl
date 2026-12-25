@@ -12,7 +12,9 @@ function parse_results(path)
     header = split(popfirst!(lines), ',')
     header[1:7] == ["device","family","size","sectors","layout","library","relative_error"] ||
         error("Unexpected file format")
-    header[8:end] == ["us_$r" for r in 1:15] || error("Expected 15 samples per row")
+    rounds = length(header) - 7
+    rounds in (15, 60) && header[8:end] == ["us_$r" for r in 1:rounds] ||
+        error("Expected 15 or 60 samples per row")
     cases = Tuple{String, Int, Int, String}[]
     times = Dict{Tuple{eltype(cases), String, String}, Float64}()
     for line in lines
@@ -69,7 +71,10 @@ end
 
 function report(path; summary = false)
     data = parse_results(path)
-    length(data.cases) == 37 || error("Expected 37 contractions")
+    if length(data.cases) == 9 && all(c -> c[3] > 1, data.cases)
+        return table(data, data.cases)
+    end
+    length(data.cases) == 37 || error("Expected 37 contractions or the nine U(1) cases")
     summary && table(data, filter(representative, data.cases))
     for (title, select) in (
         ("Dense, grouped legs", c -> c[3] == 1 && c[4] == "grouped"),

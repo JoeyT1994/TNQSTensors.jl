@@ -272,6 +272,10 @@ function Base.:*(a::Tensor, b::Tensor)
         data = TI.backend_contract(Val(backend), a, b, ca, fa, cb, fb)
         return Tensor(data, Index[a.legs[fa]; b.legs[fb]], nothing)
     end
+    if a.data isa Vector && b.data isa Vector && !isnothing(a.layout) && !isnothing(b.layout)
+        q = grouped_legs(a.legs, b.legs)
+        q > 0 && return grouped_blocks(a, b, a.layout, b.layout, q)
+    end
     ca, fa, cb, fb = match_legs(a.legs, b.legs)
     return contract_blocks(a, ca, fa, b, cb, fb)
 end
@@ -363,30 +367,52 @@ function check_arrows(as, la::Layout, ca, bs, lb::Layout, cb)
     return
 end
 
-# The contraction of graded tensors: one matrix product for every charge that the contracted legs
-# carry together.
+# Layouts fix the charge sectors and arrows, independent of the index ids
+# and values. For a shared suffix/prefix the split alone fixes the fusions.
+const GROUPED_BLOCKS = Dict{Tuple{Layout, Layout, Int}, Tuple{Layout, Fusion, Fusion, Fusion}}()
+
+function grouped_blocks(a, b, la::Layout, lb::Layout, q)
+    m = length(a.legs) - q
+    legs = Vector{Index}(undef, m + length(b.legs) - q)
+    copyto!(legs, 1, a.legs, 1, m)
+    copyto!(legs, m + 1, b.legs, q + 1, length(b.legs) - q)
+    plans = plan!(GROUPED_BLOCKS, (la, lb, q)) do
+        check_arrows(a.legs, la, m+1:m+q, b.legs, lb, 1:q)
+        block_fusions(la, collect(eachindex(a.legs)), lb, collect(eachindex(b.legs)), legs, m, q)
+    end
+    return contract_fused(a.data, b.data, legs, plans...)
+end
+
+function block_fusions(la, pa, lb, pb, legs, m, q)
+    lc = layout(legs, la.symmetry)
+    # The columns of B are those of the result, which so needs no signs.
+    A, B = fusion(la, pa, m), fusion(lb, pb, q; ordered = true)
+    C = fusion(lc, collect(eachindex(legs)), m; ordered = true)
+    return lc, A, B, C
+end
+
 function contract_blocks(a::Tensor, ca, fa, b::Tensor, cb, fb)
     la, lb = common_layouts(a.legs, a.layout, b.legs, b.layout)
     check_arrows(a.legs, la, ca, b.legs, lb, cb)
-    symmetry = la.symmetry
     if length(a) < length(b) && !issorted(cb)       # keep the order of the larger operand
         order = sortperm(cb)
         ca, cb = ca[order], cb[order]
     end
     legs = Index[a.legs[fa]; b.legs[fb]]
-    lc = layout(legs, symmetry)
-    # The columns of B are those of the result, which so needs no signs.
-    A, B = fusion(la, [fa; ca], length(fa)), fusion(lb, [cb; fb], length(cb); ordered = true)
-    C = fusion(lc, collect(eachindex(legs)), length(fa); ordered = true)
+    plans = block_fusions(la, [fa; ca], lb, [cb; fb], legs, length(fa), length(cb))
+    return contract_fused(a.data, b.data, legs, plans...)
+end
+
+function contract_fused(a::AbstractVector, b::AbstractVector, legs, lc, A, B, C)
     T = promote_type(eltype(a), eltype(b))
     # Only the result leaves this function, so the matrices can live in pooled buffers.
-    x = as_matrices(in_type(T, a.data), A, n -> pooled(a.data, T, n, 1))
-    y = as_matrices(in_type(T, b.data), B, n -> pooled(a.data, T, n, 2))
-    out = similar(a.data, T, lc.length)
+    x = as_matrices(in_type(T, a), A, n -> pooled(a, T, n, 1))
+    y = as_matrices(in_type(T, b), B, n -> pooled(a, T, n, 2))
+    out = similar(a, T, lc.length)
     if C.copies.identity
         multiply_blocks!(out, C, x, A, y, B)
     else
-        to_a!(out, multiply_blocks!(pooled(a.data, T, lc.length, 3), C, x, A, y, B), C.copies)
+        to_a!(out, multiply_blocks!(pooled(a, T, lc.length, 3), C, x, A, y, B), C.copies)
     end
     return Tensor(out, legs, any(TI.isgraded, legs) ? lc : nothing)
 end
@@ -411,6 +437,9 @@ charge_position(F::Fusion, c) = (r = searchsorted(F.charges, c); isempty(r) ? 0 
 function multiply_blocks!(data::AbstractVector{T}, C::Fusion, a::AbstractVector{T}, A::Fusion, b::AbstractVector{T}, B::Fusion) where {T}
     backend = TI.tensor_backend()
     backend === :fst && TI.batched_device(data) && return multiply_on_device!(data, C, a, A, b, B)
+    if backend === :fst && T <: LinearAlgebra.BlasFloat && data isa Vector && a isa Vector && b isa Vector
+        return multiply_cpu!(data, C, a, A, b, B)
+    end
     for (k, c) in enumerate(C.charges)
         i, j = charge_position(A, c), charge_position(B, c)
         if i == 0 || j == 0
@@ -424,6 +453,68 @@ function multiply_blocks!(data::AbstractVector{T}, C::Fusion, a::AbstractVector{
             product = TI.backend_matmul(Val(backend), part(a,A,i), part(b,B,j))
             copyto!(part(data,C,k), product)
         end
+    end
+    return data
+end
+
+# The offsets in each product refer to disjoint output blocks. A missing
+# input charge has zero reduction length and still needs an output block.
+struct CPUProducts
+    blocks::Vector{NTuple{6, Int}}
+    remaining_work::Int
+end
+
+function cpu_products(C, A, B)
+    blocks = NTuple{6, Int}[]
+    for (p, c) in enumerate(C.charges)
+        i, j = charge_position(A, c), charge_position(B, c)
+        m, k = C.sizes[p]
+        if i == 0 || j == 0
+            push!(blocks, (C.offsets[p], 0, 0, m, k, 0))
+        else
+            push!(blocks, (C.offsets[p], A.offsets[i], B.offsets[j], m, k, A.sizes[i][2]))
+        end
+    end
+    work(b) = b[4] * b[5] * b[6]
+    sort!(blocks; by = work, rev = true)
+    # The largest product must run in full on one worker. Only the
+    # remaining work can benefit from spawning additional tasks.
+    return CPUProducts(blocks, sum(i -> work(blocks[i]), 2:length(blocks); init = 0))
+end
+
+function cpu_slice!(data, a, b, blocks, first, step)
+    for p in first:step:length(blocks)
+        co, ao, bo, m, k, n = blocks[p]
+        if iszero(n)
+            fill!(view(data, co+1:co+m*k), 0)
+        else
+            block_product!(data, co, a, ao, b, bo, m, k, n)
+        end
+    end
+    return data
+end
+
+function multiply_cpu!(data::Vector{T}, C, a, A, b, B) where {T}
+    plan = plan!(() -> cpu_products(C, A, B), C.products, (:cpu, A, B))::CPUProducts
+    blocks = plan.blocks
+    # Budget 2^19 real multiply-adds per additional Julia worker. Leave
+    # fine-grained products and multithreaded BLAS on the calling task.
+    grain = T <: Complex ? 2^17 : 2^19
+    workers = min(Threads.nthreads(), length(blocks), 1 + plan.remaining_work ÷ grain)
+    if workers < 2 || LinearAlgebra.BLAS.get_num_threads() != 1
+        return cpu_slice!(data, a, b, blocks, 1, 1)
+    end
+    # Distribute large blocks first, then assign the next largest to the
+    # worker that started with the smallest share.
+    function run(j)
+        cpu_slice!(data, a, b, blocks, j, 2workers)
+        cpu_slice!(data, a, b, blocks, 2workers + 1 - j, 2workers)
+    end
+    @sync begin
+        for j in 2:workers
+            Threads.@spawn run(j)
+        end
+        run(1)
     end
     return data
 end
