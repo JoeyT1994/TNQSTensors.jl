@@ -2,6 +2,16 @@
 
 ## Factorizations
 
+[Xeon and V100S samples](results/popeye-factorizations.csv) ·
+[Apple M5 Max samples](results/m5-max-factorizations.csv)
+
+Popeye job `2557525` ran commit `ca3ed37` on an Intel Xeon Platinum 8268
+and a Tesla V100S PCIe 32 GB. Both devices used Julia 1.12.7, four Julia
+threads, one BLAS thread, LabelledTensors 0.1.2, ITensors 0.9.34 and
+TensorKit 0.17.5. The GPU used CUDA.jl 6.6.0. Inputs were already on the
+device when timing began. The M5 Max run used ITensors 0.9.32 and
+TensorKit 0.17.2. Compare library timings within each run.
+
 Run the three libraries side by side with the same input coefficients and
 the same split into rows and columns. From the repository root, run
 

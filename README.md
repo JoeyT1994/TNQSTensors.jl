@@ -36,30 +36,85 @@ use `pkg> dev /path/to/LabelledTensors.jl` and restart Julia after the rename.
 
 ## Factorization benchmarks
 
-LabelledTensors (LT), ITensors (IT) and TensorKit (TK) each factorized
-the same eight `ComplexF64` inputs using their own APIs. LT had the lowest
-median time in 21 of 24 comparisons. TensorKit led all three on the
-32 × 32 matrix. SVD timings were close. Across shapes the median TK/LT
-ratio was 1.008 for compact SVD and 1.010 when keeping half the rank.
-Differences this small can vary between runs.
+LabelledTensors (LT), ITensors (IT) and TensorKit (TK) each factorized the
+same eight `ComplexF64` inputs with their own APIs. On Popeye, LT had the
+lowest median in 21 of 24 comparisons on the Xeon and 11 of 24 on the
+V100S. TensorKit led all eight GPU QR cases. LT led all eight GPU
+half-rank SVD cases. Compact SVD on the GPU was effectively tied between
+LT and TensorKit.
 
-| Operation | Median IT/LT time | Median TK/LT time |
-| :--- | ---: | ---: |
-| Compact QR | 1.039× | 1.060× |
-| Compact SVD | 1.029× | 1.008× |
-| Half-rank SVD | 1.024× | 1.010× |
+**When does the GPU help?** For LT on a dense 512 × 512 matrix, QR fell
+from 34.23 ms to 3.81 ms (8.97×) and compact SVD from 149.48 ms to
+64.67 ms (2.31×). With the same matrix dimensions split into four U(1)
+sectors, compact SVD took 15.78 ms on the CPU and 38.29 ms on the GPU.
+The Xeon was faster for both SVD variants on seven of the eight inputs.
 
-Ratios above one favor LT. Each ratio compares the two medians for one
-shape before taking the median across shapes. All relative
-reconstruction errors were below 7.32 × 10⁻¹⁵. For half-rank SVD the
-reference is the optimal rank-limited approximation.
+| Operation | Xeon IT/LT | Xeon TK/LT | V100S IT/LT | V100S TK/LT | M5 Max IT/LT | M5 Max TK/LT |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Compact QR | 1.222× | 1.221× | 1.057× | 0.985× | 1.039× | 1.060× |
+| Compact SVD | 1.078× | 1.023× | 1.007× | 1.000× | 1.029× | 1.008× |
+| Half-rank SVD | 1.074× | 1.028× | 1.006× | 1.038× | 1.024× | 1.010× |
+
+Ratios above one favor LT. For each input we divided the other library’s
+median time by LT’s, then took the median of the eight ratios. Small gaps
+can vary between runs. Tables below show **microseconds per call** with
+the lowest median in bold for each device.
 
 <details>
-<summary>All CPU timings in microseconds · Apple M5 Max</summary>
+<summary>Paired CPU and GPU timings · Xeon Platinum 8268 and Tesla V100S 32 GB</summary>
 
-Medians of 15 calls after two warm-ups. Julia 1.12.7, four Julia threads,
-one OpenBLAS thread, LT 0.1.2, IT 0.9.32 and TK 0.17.2. Bold marks the
-lowest median in each row.
+Julia 1.12.7, four Julia threads, one BLAS thread, LT 0.1.2, IT 0.9.34,
+TK 0.17.5 and CUDA.jl 6.6.0. Both devices ran on the same node.
+All 144 relative reconstruction errors were below 1.48 × 10⁻¹⁴.
+
+### QR
+
+| Input · matrix shape | CPU LT | CPU IT | CPU TK | GPU LT | GPU IT | GPU TK |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Matrix · 32 × 32 | **98.48** | 125.9 | 106.1 | 322.1 | 372.6 | **307.9** |
+| Matrix · 128 × 128 | **1512** | 2057 | 1807 | 1303 | 1358 | **1285** |
+| Matrix · 512 × 512 | **34231** | 40279 | 41411 | 3815 | 4095 | **3785** |
+| MPS · 256 × 128 | **2098** | 2582 | 2646 | 783.9 | 870.0 | **760.9** |
+| Wide · 128 × 256 | **1704** | 2048 | 2147 | 1157 | 1230 | **1136** |
+| Rank 4 · 256 × 256 · grouped | **6006** | 7526 | 7403 | 1543 | 1623 | **1525** |
+| Rank 4 · 256 × 256 · interleaved | **6302** | 7455 | 7912 | 1556 | 1623 | **1535** |
+| U(1) · 512 × 512 · 4 sectors | **5317** | 6451 | 6111 | 4325 | 4508 | **4254** |
+
+### SVD
+
+| Input · matrix shape | CPU LT | CPU IT | CPU TK | GPU LT | GPU IT | GPU TK |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Matrix · 32 × 32 | 231.4 | 263.0 | **223.8** | 2295 | 2368 | **2291** |
+| Matrix · 128 × 128 | **4669** | 5293 | 4827 | 9563 | 9635 | **9562** |
+| Matrix · 512 × 512 | **149475** | 152307 | 150212 | **64671** | 64768 | 64704 |
+| MPS · 256 × 128 | **7137** | 7666 | 7321 | 11337 | 11491 | **11270** |
+| Wide · 128 × 256 | **7722** | 8188 | 7953 | 11319 | 11384 | **11317** |
+| Rank 4 · 256 × 256 · grouped | **20272** | 21938 | 20702 | 23824 | 23918 | **23790** |
+| Rank 4 · 256 × 256 · interleaved | **20283** | 22182 | 21120 | **23772** | 23882 | 23791 |
+| U(1) · 512 × 512 · 4 sectors | 15780 | 16771 | **15502** | **38291** | 38597 | 38323 |
+
+### Half-rank SVD
+
+| Input · matrix shape | CPU LT | CPU IT | CPU TK | GPU LT | GPU IT | GPU TK |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Matrix · 32 × 32 | 247.4 | 273.4 | **242.3** | **2340** | 2408 | 2800 |
+| Matrix · 128 × 128 | **4668** | 5200 | 4980 | **9595** | 9680 | 10089 |
+| Matrix · 512 × 512 | **147847** | 151912 | 149606 | **64722** | 64879 | 65240 |
+| MPS · 256 × 128 | **7166** | 7676 | 7464 | **11286** | 11401 | 11771 |
+| Wide · 128 × 256 | **8371** | 8749 | 8621 | **11502** | 11549 | 11980 |
+| Rank 4 · 256 × 256 · grouped | **20357** | 21939 | 20872 | **23834** | 23956 | 24318 |
+| Rank 4 · 256 × 256 · interleaved | **20363** | 21915 | 21423 | **23818** | 23930 | 24310 |
+| U(1) · 512 × 512 · 4 sectors | **16775** | 17749 | 17077 | **38542** | 38837 | 39831 |
+
+</details>
+
+<details>
+<summary>CPU timings · Apple M5 Max</summary>
+
+Julia 1.12.7, four Julia threads, one OpenBLAS thread, LT 0.1.2,
+IT 0.9.32 and TK 0.17.2. LT led 21 of 24 comparisons. TensorKit led
+all three on the 32 × 32 matrix. All relative reconstruction errors
+were below 7.32 × 10⁻¹⁵.
 
 ### QR
 
@@ -102,7 +157,12 @@ lowest median in each row.
 
 </details>
 
-[Raw samples and errors](benchmarks/results/m5-max-factorizations.csv) ·
+We timed 15 calls after two warm-ups. For half-rank SVD the reference
+is the optimal rank-limited approximation. Each CSV includes the samples
+and reconstruction errors.
+
+[Xeon and V100S data](benchmarks/results/popeye-factorizations.csv) ·
+[M5 Max data](benchmarks/results/m5-max-factorizations.csv) ·
 [Method and reproduction instructions](benchmarks/README.md#factorizations)
 
 ## Contraction benchmarks
