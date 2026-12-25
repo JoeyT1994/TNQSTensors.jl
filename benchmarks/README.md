@@ -134,12 +134,28 @@ TensorKit time to FST time was 1.57×, with a range of 1.05× to 3.62×.
 These are timings for repeated products with the same shape. Changing
 the shape can require new buffers.
 
+### Changing layouts between calls
+
+The `--shuffle` option uses the same inputs and validation, then visits
+each pattern once per pass in a new seeded order. Both libraries see
+the same order, and they alternate going first. All inputs are prepared
+before timing. Each CSV sample column represents one complete pass, so
+summing that column for one library gives its total contraction time.
+
+In the [shuffled M5 Max run](results/m5-max-patterns-shuffled.csv),
+the median sum over 30 passes was 435.29 µs for FST and 520.92 µs for
+TensorKit. FST had the lower median for 47 of 48 patterns. Pattern 29
+was effectively tied at 50.54 µs for FST and 50.50 µs for TensorKit.
+The median of the 48 per-pattern ratios was 1.53×. This weights each
+pattern equally, while the total time gives larger products more weight.
+
 Run the following after instantiating the relevant environment. The
 last two commands require a CUDA device.
 
 ```sh
 OPENBLAS_NUM_THREADS=1 julia --project=benchmarks -t 4 benchmarks/repeat_small.jl cpu repeats.csv
 OPENBLAS_NUM_THREADS=1 julia --project=benchmarks -t 4 benchmarks/patterns.jl cpu patterns.csv
+OPENBLAS_NUM_THREADS=1 julia --project=benchmarks -t 4 benchmarks/patterns.jl cpu shuffled.csv --shuffle
 OPENBLAS_NUM_THREADS=1 julia --project=benchmarks/gpu -t 4 benchmarks/patterns.jl both paired-patterns.csv
 julia --project=benchmarks/gpu test/interleaved.jl gpu
 ```

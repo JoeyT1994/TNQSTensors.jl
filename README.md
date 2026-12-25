@@ -61,7 +61,10 @@ FST had the lower median in all six Xeon cases. The MPS · 64 result
 on Apple changed order between runs, so treat that one as a close call.
 In a [separate sweep of 48 irregular patterns](benchmarks/README.md#small-interleaved-contractions)
 on the M5 Max, FST had a lower median in all 48. The median ratio of
-TensorKit time to FST time was 1.57×.
+TensorKit time to FST time was 1.57×. When we [shuffled the layouts
+between calls](benchmarks/README.md#changing-layouts-between-calls),
+FST took 435 µs per 48 products and TensorKit took 521 µs, measured
+as the median of 30 passes.
 
 ### Earlier paired CPU and GPU measurements
 

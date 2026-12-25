@@ -82,6 +82,34 @@ function measure_pattern(io, p, id, gpu)
         i = mod1(r+j, 2)
         times[i,r] = latency(ops[i], sync)
     end
+    write_pattern(io, p, id, gpu, errors, times)
+end
+
+# Keep the same operands and clocks as the repeated-shape test. Each pass
+# visits every layout once, in the same randomized order for both libraries.
+function measure_shuffled(io, cases, gpu)
+    prepared = [pattern_ops(p, id, gpu) for (id, p) in enumerate(cases)]
+    sync = gpu ? CUDA.device_synchronize : () -> nothing
+    for (ops, _) in prepared, f in ops, _ in 1:4
+        latency(f, sync)
+    end
+    rng = Xoshiro(606)
+    times = zeros(2, 30, length(cases))
+    GC.gc()
+    for r in axes(times, 2), id in randperm(rng, length(cases)), j in 1:2
+        i = mod1(r+j, 2)
+        ops, _ = prepared[id]
+        times[i,r,id] = latency(ops[i], sync)
+    end
+    for (id, p) in enumerate(cases)
+        _, errors = prepared[id]
+        write_pattern(io, p, id, gpu, errors, view(times, :, :, id))
+    end
+    totals = dropdims(sum(times; dims = 3); dims = 3)
+    @printf("Median sum per pass   FST %.3f  TK %.3f µs\n", median.(eachrow(totals))...)
+end
+
+function write_pattern(io, p, id, gpu, errors, times)
     device = gpu ? "GPU" : "CPU"
     desc = map(x -> join(x,'x'), (p.left, p.shared, p.right, p.pa, p.pb))
     for (i, lib) in enumerate(("FastSimpleTensors", "TensorKit"))
@@ -93,12 +121,19 @@ function measure_pattern(io, p, id, gpu)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    open(get(ARGS, 2, "patterns.csv"), "w") do io
+    shuffled = "--shuffle" in ARGS
+    args = filter(!=("--shuffle"), ARGS)
+    path = get(args, 2, shuffled ? "patterns-shuffled.csv" : "patterns.csv")
+    open(path, "w") do io
         println(io, "device,id,left,shared,right,order_a,order_b,library,relative_error,", join("us_" .* string.(1:30), ','))
         cases = patterns()
         for gpu in (mode == "both" ? (false,true) : (mode == "gpu",))
-            for (id, p) in enumerate(cases)
-                measure_pattern(io, p, id, gpu)
+            if shuffled
+                measure_shuffled(io, cases, gpu)
+            else
+                for (id, p) in enumerate(cases)
+                    measure_pattern(io, p, id, gpu)
+                end
             end
         end
         println("Validated ", length(cases), " patterns per device")
