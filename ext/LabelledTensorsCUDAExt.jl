@@ -3,8 +3,11 @@
 module LabelledTensorsCUDAExt
 
 using CUDA: CUDA, CuArray
-using LinearAlgebra: BlasFloat
+using LinearAlgebra: LinearAlgebra, BlasFloat
 import LabelledTensors.TensorInterface as TI
+import LabelledTensors.NativeBackend as N
+
+include("cuda_factorize.jl")
 
 TI.batched_device(::CuArray) = true
 # similar(::CuArray, ...) allocates in the active CUDA context.

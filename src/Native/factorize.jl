@@ -70,6 +70,35 @@ function factorize_small_on_cpu(f, t::Tensor, left)
     return map(x -> x isa Tensor ? adapt(storage, x) : x, f(TI.to_cpu(t)))
 end
 
+# Factor charge sectors independently, keeping the results in charge order
+# for global truncation. Only native, single-threaded CPU LAPACK calls are
+# eligible. User callbacks may have state or their own threading policy.
+function factor_blocks(f::F, matrices) where {F}
+    if length(matrices) < 2 || Threads.nthreads() == 1 ||
+            !(f === robust_svd || f === matrix_qr_factors) ||
+            !(eltype(matrices) <: Matrix{<:LinearAlgebra.BlasFloat}) ||
+            LinearAlgebra.BLAS.get_num_threads() != 1
+        return map(f, matrices)
+    end
+    # The largest block must run on one thread. Split only if the remaining
+    # work amortizes creating another task. Start the larger blocks first.
+    work(A) = length(A) * min(size(A)...)
+    rest = sum(work, matrices) - maximum(work, matrices)
+    # A full SVD takes substantially more work than a thin QR.
+    threshold = f === robust_svd ? 32^3 : 96^3
+    workers = min(Threads.nthreads(), length(matrices), 1 + rest ÷ threshold)
+    workers < 2 && return map(f, matrices)
+    order = sortperm(matrices; by = work, rev = true)
+    results = Vector{Base.promote_op(f, eltype(matrices))}(undef, length(matrices))
+    TI.threaded_slices(workers) do worker
+        for j in worker:workers:length(order)
+            i = order[j]
+            results[i] = f(matrices[i])
+        end
+    end
+    return results
+end
+
 struct BlockSVD
     U::Blocks
     s::Vector
@@ -85,7 +114,7 @@ function block_svd(t::Tensor, left, rank = nothing, matrix_svd = robust_svd)
     rows = row_legs(t, left)
     cols = TI.uniqueinds(t, rows)
     B = blocks_of(t, rows, cols)
-    Fs = map(matrix_svd, B.matrices)
+    Fs = factor_blocks(matrix_svd, B.matrices)
     U, Vt = similar_blocks(B, [F.U for F in Fs]), similar_blocks(B, [F.Vt for F in Fs])
     isnothing(rank) && return BlockSVD(U, [F.S for F in Fs], Vt, rows, cols, 0.0)
     values = [TI.to_cpu(F.S) for F in Fs]
@@ -190,7 +219,49 @@ function split_svd(t::Tensor, left, ortho, tags, rank, matrix_svd)
     return tensor_of_blocks(L, F.rows, (l,)), tensor_of_blocks(R, (TI.dag(l),), F.cols), S, F.err
 end
 
-function matrix_qr_factors(M)
+# Extract R before turning the packed Householder vectors into Q. Only
+# the first k columns are needed for the thin Q, even for a wide split.
+function packed_qr!(A)
+    _, τ = LinearAlgebra.LAPACK.geqrf!(A)
+    m, n = size(A)
+    if m < n
+        Q = A[:, 1:m]
+        R = LinearAlgebra.triu!(A)
+    else
+        R = upper_factor(A)
+        Q = A
+    end
+    LinearAlgebra.LAPACK.orgqr!(Q, τ)
+    return Q, R
+end
+
+function upper_factor(A::Matrix)
+    m, n = size(A)
+    R = similar(A, n, n)
+    for j in 1:n
+        copyto!(R, (j - 1) * n + 1, A, (j - 1) * m + 1, j)
+        @inbounds for i in (j + 1):n
+            R[i, j] = zero(eltype(R))
+        end
+    end
+    return R
+end
+
+# LAPACK's compact WY path wins on medium and strongly rectangular
+# problems. Small panels and large near-square splits benefit from
+# generating Q directly and avoiding a separate matrix for the identity.
+function matrix_qr_factors(M::Matrix{T}) where {T <: LinearAlgebra.BlasFloat}
+    m, n = size(M)
+    k = min(m, n)
+    if max(m, n) <= 48 || (n <= 16 && m >= n) ||
+            (k >= (T <: Complex ? 256 : 384) && max(m, n) <= 2 * k)
+        return packed_qr!(copy(M))
+    end
+    return generic_qr(M)
+end
+
+matrix_qr_factors(M) = generic_qr(M)
+function generic_qr(M)
     F = LinearAlgebra.qr(M)
     k = min(size(F.factors)...)
     return thin_q(F, k), LinearAlgebra.triu!(F.factors[1:k, :])
@@ -202,8 +273,13 @@ end
 function split_qr(t::Tensor, left, tags, matrix_qr)
     rows = row_legs(t, left)
     cols = TI.uniqueinds(t, rows)
+    if isnothing(t.layout)
+        Q, R = matrix_qr(TI.matrix(t, rows, cols))
+        q = Index(size(Q, 2); tags)
+        return Tensor(vec(plain(Q)), push!(rows, q)), Tensor(vec(plain(R)), pushfirst!(cols, q))
+    end
     B = blocks_of(t, rows, cols)
-    factors = map(matrix_qr, B.matrices)
+    factors = factor_blocks(matrix_qr, B.matrices)
     Q, R = similar_blocks(B, first.(factors)), similar_blocks(B, last.(factors))
     q = bond(Q, size.(Q.matrices, 2); tags)
     return tensor_of_blocks(Q, rows, (q,)), tensor_of_blocks(R, (TI.dag(q),), cols)
