@@ -262,15 +262,7 @@ function Base.:*(a::Tensor, b::Tensor)
     isempty(a.legs) && return b * TI.scalar(a)
     isempty(b.legs) && return a * TI.scalar(b)
     if isnothing(a.layout) && isnothing(b.layout)
-        backend = TI.tensor_backend()
-        backend === :labelledtensors && return dense_product(a.data, a.legs, b.data, b.legs)
-        ca, fa, cb, fb = match_legs(a.legs, b.legs)
-        for k in eachindex(ca)
-            a.legs[ca[k]].dim == b.legs[cb[k]].dim ||
-                throw(DimensionMismatch("Contracted index dimensions differ."))
-        end
-        data = TI.backend_contract(Val(backend), a, b, ca, fa, cb, fb)
-        return Tensor(data, Index[a.legs[fa]; b.legs[fb]], nothing)
+        return dense_product(a.data, a.legs, b.data, b.legs)
     end
     if a.data isa Vector && b.data isa Vector && !isnothing(a.layout) && !isnothing(b.layout)
         q = grouped_legs(a.legs, b.legs)
@@ -397,7 +389,7 @@ function block_fusions(la, pa, lb, pb, legs, m, q)
     return lc, A, B, C
 end
 
-function contract_blocks(a::Tensor, ca, fa, b::Tensor, cb, fb)
+function contract_blocks(a::Tensor, ca, fa, b::Tensor, cb, fb, multiply! = multiply_blocks!)
     la, lb = common_layouts(a.legs, a.layout, b.legs, b.layout)
     check_arrows(a.legs, la, ca, b.legs, lb, cb)
     if length(a) < length(b) && !issorted(cb)       # keep the order of the larger operand
@@ -406,19 +398,19 @@ function contract_blocks(a::Tensor, ca, fa, b::Tensor, cb, fb)
     end
     legs = Index[a.legs[fa]; b.legs[fb]]
     plans = block_fusions(la, [fa; ca], lb, [cb; fb], legs, length(fa), length(cb))
-    return contract_fused(a.data, b.data, legs, plans...)
+    return contract_fused(a.data, b.data, legs, plans..., multiply!)
 end
 
-function contract_fused(a::AbstractVector, b::AbstractVector, legs, lc, A, B, C)
+function contract_fused(a::AbstractVector, b::AbstractVector, legs, lc, A, B, C, multiply! = multiply_blocks!)
     T = promote_type(eltype(a), eltype(b))
     # Only the result leaves this function, so the matrices can live in pooled buffers.
     x = as_matrices(in_type(T, a), A, n -> pooled(a, T, n, 1))
     y = as_matrices(in_type(T, b), B, n -> pooled(a, T, n, 2))
     out = similar(a, T, lc.length)
     if C.copies.identity
-        multiply_blocks!(out, C, x, A, y, B)
+        multiply!(out, C, x, A, y, B)
     else
-        to_a!(out, multiply_blocks!(pooled(a, T, lc.length, 3), C, x, A, y, B), C.copies)
+        to_a!(out, multiply!(pooled(a, T, lc.length, 3), C, x, A, y, B), C.copies)
     end
     return Tensor(out, legs, any(TI.isgraded, legs) ? lc : nothing)
 end
@@ -441,23 +433,16 @@ from_matrices(data, F::Fusion) = F.copies.identity ? data : to_a!(similar(data),
 charge_position(F::Fusion, c) = (r = searchsorted(F.charges, c); isempty(r) ? 0 : first(r))
 
 function multiply_blocks!(data::AbstractVector{T}, C::Fusion, a::AbstractVector{T}, A::Fusion, b::AbstractVector{T}, B::Fusion) where {T}
-    backend = TI.tensor_backend()
-    backend === :labelledtensors && TI.batched_device(data) && return multiply_on_device!(data, C, a, A, b, B)
-    if backend === :labelledtensors && T <: LinearAlgebra.BlasFloat && data isa Vector && a isa Vector && b isa Vector
+    TI.batched_device(data) && return multiply_on_device!(data, C, a, A, b, B)
+    if T <: LinearAlgebra.BlasFloat && data isa Vector && a isa Vector && b isa Vector
         return multiply_cpu!(data, C, a, A, b, B)
     end
     for (k, c) in enumerate(C.charges)
         i, j = charge_position(A, c), charge_position(B, c)
         if i == 0 || j == 0
             fill!(view(data, (C.offsets[k] + 1):C.offsets[k + 1]), 0)
-        elseif backend === :labelledtensors
-            block_product!(data, C.offsets[k], a, A.offsets[i], b, B.offsets[j], C.sizes[k]..., A.sizes[i][2])
         else
-            # LT handles fusion and fermion signs. The selected package
-            # composes each pair of matching charge matrices.
-            part(x, F, p) = reshape(view(x, (F.offsets[p]+1):F.offsets[p+1]), F.sizes[p])
-            product = TI.backend_matmul(Val(backend), part(a,A,i), part(b,B,j))
-            copyto!(part(data,C,k), product)
+            block_product!(data, C.offsets[k], a, A.offsets[i], b, B.offsets[j], C.sizes[k]..., A.sizes[i][2])
         end
     end
     return data
@@ -648,21 +633,21 @@ function matmul!(C, ta::Bool, A, tb::Bool, B)
 end
 
 # Contract a list, in the order of `sequence` (nested positions) or else from left to right.
-function TI.contract(ts::AbstractVector; sequence = nothing)
+function TI.contract(ts::AbstractVector; sequence = nothing, product = *)
     isempty(ts) && throw(ArgumentError("Nothing to contract."))
-    return isnothing(sequence) ? reduce(*, ts) : contract_nested(ts, sequence)
+    return isnothing(sequence) ? reduce(product, ts) : contract_nested(product, ts, sequence)
 end
-contract_nested(ts, k::Integer) = ts[k]
-contract_nested(ts, seq) = mapreduce(s -> contract_nested(ts, s), *, seq)
+contract_nested(product, ts, k::Integer) = ts[k]
+contract_nested(product, ts, seq) = mapreduce(s -> contract_nested(product, ts, s), product, seq)
 
 # Apply an operator with legs (s′, s): contract its input legs s and relabel its outputs. On another
 # operator, the input legs meet the outputs s′ of `t`.
-function TI.apply(o::Tensor, t::Tensor)
+function TI.apply(o::Tensor, t::Tensor; product = *)
     sites = Index[i for i in o.legs if TI.prime(i) in o.legs && i in t.legs]
     outs = TI.prime(sites)
     if any(in(t.legs), outs)
         inner_legs = TI.sim(sites)
-        return TI.replaceinds(o, sites, inner_legs) * TI.replaceinds(t, outs, inner_legs)
+        return product(TI.replaceinds(o, sites, inner_legs), TI.replaceinds(t, outs, inner_legs))
     end
-    return TI.replaceinds(o * t, outs, sites)
+    return TI.replaceinds(product(o, t), outs, sites)
 end

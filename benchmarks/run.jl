@@ -64,7 +64,7 @@ function prepare(p, gpu)
     return operations, errors
 end
 
-# One allocating contraction. Synchronize before the timer and wait for all
+# One allocating operation. Synchronize before the timer and wait for all
 # device work before stopping it. Keep the output live through the end.
 Base.@noinline function latency(f::F, sync::S) where {F, S}
     sync()
@@ -76,8 +76,7 @@ Base.@noinline function latency(f::F, sync::S) where {F, S}
     return elapsed / 1000  # microseconds
 end
 
-function measure(io, p, gpu)
-    fs, errors = prepare(p, gpu)
+function sample_operations(fs, gpu)
     sync = gpu ? CUDA.device_synchronize : () -> nothing
     # Collect before warm-up. An explicit collection between rounds
     # systematically slows the first call in each round.
@@ -94,6 +93,12 @@ function measure(io, p, gpu)
             times[i, r] = latency(fs[i], sync)
         end
     end
+    return times
+end
+
+function measure(io, p, gpu)
+    fs, errors = prepare(p, gpu)
+    times = sample_operations(fs, gpu)
     device = gpu ? "GPU" : "CPU"
     layout = p.layout == :grouped ? "grouped" : "interleaved"
     for i in 1:3

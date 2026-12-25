@@ -1,4 +1,41 @@
-# Pairwise tensor contractions
+# Tensor benchmarks
+
+## Factorizations
+
+Run the three libraries side by side with the same input coefficients and
+the same split into rows and columns. From the repository root, run
+
+```sh
+julia --project=benchmarks -e 'using Pkg; Pkg.instantiate()'
+OPENBLAS_NUM_THREADS=1 julia --project=benchmarks -t 4 benchmarks/factorizations.jl cpu factors.csv
+julia --startup-file=no benchmarks/report.jl factors.csv
+```
+
+For a paired CPU and CUDA run, instantiate `benchmarks/gpu` and use
+`--project=benchmarks/gpu` and `both` in place of `cpu`. On Popeye,
+`sbatch --gpus=v100s-pcie-32gb:1 benchmarks/gpu/factorizations.sbatch` writes
+`factorizations-<job ID>.csv`. The optional `--u1` flag selects only
+the charge-conserving case.
+
+- The inputs are `ComplexF64`. The MPS and wide tensors have shape (128, 2, 128).
+  The MPS split follows the second leg and the wide split follows the first.
+  Each leg of the rank-four input has dimension 16. The interleaved case
+  puts legs 1 and 3 on the left and includes the cost of that permutation.
+  The U(1) matrix has four independent 128 × 128 diagonal blocks.
+- The calls return compact QR, compact SVD or SVD keeping half the smaller
+  matrix dimension. The rank limit applies across all charge sectors.
+  The benchmark includes construction of the returned tensor factors.
+  It excludes creating inputs and checking results.
+- Before timing, the script checks every factor's device and reconstructs
+  the input from the factors. For truncated SVD the reference is the
+  optimal rank-limited reconstruction from a separate dense CPU SVD.
+  Relative Frobenius error must be below `1e-11`. Device checks apply
+  to inputs and outputs. Libraries may use host work internally.
+- Two warm-ups precede 15 timed calls per library with rotating order.
+  GPU calls synchronize before and after the operation. The report uses
+  medians in microseconds. All samples and errors are in the CSV.
+
+## Pairwise tensor contractions
 
 Each row measures one allocating product of two labelled `ComplexF64`
 tensors. The three packages receive the same coefficients, physical leg

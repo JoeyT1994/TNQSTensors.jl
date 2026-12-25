@@ -22,11 +22,10 @@ jobs:
           version: ${{ matrix.julia }}
       - name: Test core
         run: julia --project=. -t 2 -e 'using Pkg; Pkg.test()'
-      - name: Test backend selection and both ITensors import orders
+      - name: Test dense conversions in both import orders
         if: matrix.julia == '1'
         run: |
           envdir=$(mktemp -d)
-          julia --project="$envdir" -e 'using Pkg; Pkg.develop(path=pwd()); Pkg.add(["ITensors", "TensorKit"])'
+          julia --project="$envdir" -e 'using Pkg; Pkg.develop(path=pwd()); Pkg.add("ITensors")'
           julia --project="$envdir" test/itensors.jl
           julia --project="$envdir" test/itensors.jl first
-          julia --project="$envdir" test/backends.jl

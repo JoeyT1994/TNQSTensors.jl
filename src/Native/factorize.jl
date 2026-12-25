@@ -50,8 +50,6 @@ end
 
 # LAPACK's divide and conquer can fail to converge where QR iteration succeeds.
 function robust_svd(M)
-    backend = TI.tensor_backend()
-    backend === :labelledtensors || return TI.backend_svd(Val(backend), M)
     try
         return LinearAlgebra.svd(M)
     catch err
@@ -83,11 +81,11 @@ end
 bond(F::BlockSVD; tags) = bond(F.U, length.(F.s); tags)
 
 # `rank(s)` returns how many of all singular values, in decreasing order, to keep, and the error.
-function block_svd(t::Tensor, left, rank = nothing)
+function block_svd(t::Tensor, left, rank = nothing, matrix_svd = robust_svd)
     rows = row_legs(t, left)
     cols = TI.uniqueinds(t, rows)
     B = blocks_of(t, rows, cols)
-    Fs = map(robust_svd, B.matrices)
+    Fs = map(matrix_svd, B.matrices)
     U, Vt = similar_blocks(B, [F.U for F in Fs]), similar_blocks(B, [F.Vt for F in Fs])
     isnothing(rank) && return BlockSVD(U, [F.S for F in Fs], Vt, rows, cols, 0.0)
     values = [TI.to_cpu(F.S) for F in Fs]
@@ -164,26 +162,26 @@ function svd_tensors(F::BlockSVD, u::Index, v::Index)
     return tensor_of_blocks(F.U, F.rows, (u,)), S, tensor_of_blocks(F.Vt, (TI.dag(v),), F.cols)
 end
 
-function LinearAlgebra.svd(t::Tensor, left; lefttags = "Link,u", righttags = "Link,v", maxdim = nothing, cutoff = nothing, mindim = nothing)
+function LinearAlgebra.svd(t::Tensor, left; lefttags = "Link,u", righttags = "Link,v", maxdim = nothing, cutoff = nothing, mindim = nothing, matrix_svd = robust_svd)
     return factorize_small_on_cpu(t, left) do t
-        F = block_svd(t, left, svd_rank(maxdim, cutoff, mindim))
+        F = block_svd(t, left, svd_rank(maxdim, cutoff, mindim), matrix_svd)
         svd_tensors(F, bond(F; tags = lefttags), bond(F; tags = righttags))
     end
 end
 
-function TI.truncated_svd(t::Tensor, left; trunc::TI.TruncationStrategy)
+function TI.truncated_svd(t::Tensor, left; trunc::TI.TruncationStrategy, matrix_svd = robust_svd)
     return factorize_small_on_cpu(t, left) do t
-        F = block_svd(t, left, s -> (TI.kept_count(s, trunc), 0.0))
+        F = block_svd(t, left, s -> (TI.kept_count(s, trunc), 0.0), matrix_svd)
         svd_tensors(F, bond(F; tags = "Link,u"), bond(F; tags = "Link,v"))
     end
 end
 
-function TI.factorize_svd(t::Tensor, left; ortho = "left", tags = "Link,fact", maxdim = nothing, cutoff = nothing, mindim = nothing)
+function TI.factorize_svd(t::Tensor, left; ortho = "left", tags = "Link,fact", maxdim = nothing, cutoff = nothing, mindim = nothing, matrix_svd = robust_svd)
     ortho in ("left", "right", "none") || throw(ArgumentError("ortho must be \"left\", \"right\" or \"none\", got $(repr(ortho))."))
-    return factorize_small_on_cpu(t -> split_svd(t, left, ortho, tags, svd_rank(maxdim, cutoff, mindim)), t, left)
+    return factorize_small_on_cpu(t -> split_svd(t, left, ortho, tags, svd_rank(maxdim, cutoff, mindim), matrix_svd), t, left)
 end
-function split_svd(t::Tensor, left, ortho, tags, rank)
-    F = block_svd(t, left, rank)
+function split_svd(t::Tensor, left, ortho, tags, rank, matrix_svd)
+    F = block_svd(t, left, rank, matrix_svd)
     l = bond(F; tags = something(tags, "Link,fact"))
     weight(s) = ortho == "none" ? sqrt.(s) : s
     L = ortho == "left" ? F.U : similar_blocks(F.U, [U .* transpose(weight(s)) for (U, s) in zip(F.U.matrices, F.s)])
@@ -192,32 +190,34 @@ function split_svd(t::Tensor, left, ortho, tags, rank)
     return tensor_of_blocks(L, F.rows, (l,)), tensor_of_blocks(R, (TI.dag(l),), F.cols), S, F.err
 end
 
-LinearAlgebra.qr(t::Tensor, left; tags = "Link,qr") = factorize_small_on_cpu(t -> split_qr(t, left, tags), t, left)
-function split_qr(t::Tensor, left, tags)
+function matrix_qr_factors(M)
+    F = LinearAlgebra.qr(M)
+    k = min(size(F.factors)...)
+    return thin_q(F, k), LinearAlgebra.triu!(F.factors[1:k, :])
+end
+
+function LinearAlgebra.qr(t::Tensor, left; tags = "Link,qr", matrix_qr = matrix_qr_factors)
+    return factorize_small_on_cpu(t -> split_qr(t, left, tags, matrix_qr), t, left)
+end
+function split_qr(t::Tensor, left, tags, matrix_qr)
     rows = row_legs(t, left)
     cols = TI.uniqueinds(t, rows)
     B = blocks_of(t, rows, cols)
-    factors = map(B.matrices) do M
-        backend = TI.tensor_backend()
-        backend === :labelledtensors || return TI.backend_qr(Val(backend), M)
-        F = LinearAlgebra.qr(M)
-        k = min(size(F.factors)...)
-        thin_q(F, k), LinearAlgebra.triu!(F.factors[1:k, :])
-    end
+    factors = map(matrix_qr, B.matrices)
     Q, R = similar_blocks(B, first.(factors)), similar_blocks(B, last.(factors))
     q = bond(Q, size.(Q.matrices, 2); tags)
     return tensor_of_blocks(Q, rows, (q,)), tensor_of_blocks(R, (TI.dag(q),), cols)
 end
 
 # t = L R with the bond's weights on R (`ortho = "left"`) or L (`"right"`), truncated if asked to.
-function LinearAlgebra.factorize(t::Tensor, left...; ortho = "left", tags = "Link,fact", maxdim = nothing, cutoff = nothing, kwargs...)
+function LinearAlgebra.factorize(t::Tensor, left...; ortho = "left", tags = "Link,fact", maxdim = nothing, cutoff = nothing, matrix_qr = matrix_qr_factors, kwargs...)
     rows = row_legs(t, flatten_legs(left...))
     if !isnothing(maxdim) || !isnothing(cutoff) || !(ortho in ("left", "right"))
         L, R, _, _ = TI.factorize_svd(t, rows; ortho, tags, maxdim, cutoff, kwargs...)
         return L, R
     end
-    ortho == "left" && return LinearAlgebra.qr(t, rows; tags)
-    Q, L = LinearAlgebra.qr(t, TI.uniqueinds(t, rows); tags)
+    ortho == "left" && return LinearAlgebra.qr(t, rows; tags, matrix_qr)
+    Q, L = LinearAlgebra.qr(t, TI.uniqueinds(t, rows); tags, matrix_qr)
     return L, Q
 end
 

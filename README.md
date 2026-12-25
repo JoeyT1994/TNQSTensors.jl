@@ -2,8 +2,9 @@
 
 LabelledTensors (LT) is a Julia library for contracting and factorizing labelled
 tensors. It handles dense arrays, tensors with conserved charges and fermionic
-exchange signs. The core uses Adapt.jl, LinearAlgebra and Random. CUDA.jl,
-ITensors.jl and TensorKit.jl are optional.
+exchange signs. The core uses Adapt.jl, LinearAlgebra and Random.
+CUDA.jl adds GPU support. A separate extension converts dense tensors
+to and from ITensors.jl.
 
 ## Acknowledgments
 
@@ -17,7 +18,7 @@ The labelled indices, tags and prime levels follow
 [ITensors conventions](https://docs.itensor.org/ITensors/stable/IndexType.html).
 The treatment of symmetry sectors and charge blocks shares ideas with
 [TensorKit’s tensor maps](https://quantumkithub.github.io/TensorKit.jl/stable/man/tensors/).
-Both libraries also serve as optional backends and benchmark references.
+The benchmarks below call each library directly on the same input data.
 
 ## Installation
 
@@ -32,38 +33,77 @@ using LabelledTensors
 
 The package keeps its original UUID. For a local development checkout,
 use `pkg> dev /path/to/LabelledTensors.jl` and restart Julia after the rename.
-The native backend reports `:labelledtensors`. The short name `:lt` and the
-previous selector `:fst` also select this backend.
 
-## Choosing a tensor backend
+## Factorization benchmarks
 
-LT is the default. The optional Julia extensions can run labelled
-contractions, SVD and QR with ITensors.jl or TensorKit.jl. Add the desired
-library to your project and import it first. Importing alone preserves the
-current selection.
+LabelledTensors (LT), ITensors (IT) and TensorKit (TK) each factorized
+the same eight `ComplexF64` inputs using their own APIs. LT had the lowest
+median time in 21 of 24 comparisons. TensorKit led all three on the
+32 × 32 matrix. SVD timings were close. Across shapes the median TK/LT
+ratio was 1.008 for compact SVD and 1.010 when keeping half the rank.
+Differences this small can vary between runs.
 
-```julia
-using LabelledTensors
-using LabelledTensors.TensorInterface: tensor_backend, set_tensor_backend!, with_tensor_backend
-import ITensors, TensorKit
+| Operation | Median IT/LT time | Median TK/LT time |
+| :--- | ---: | ---: |
+| Compact QR | 1.039× | 1.060× |
+| Compact SVD | 1.029× | 1.008× |
+| Half-rank SVD | 1.024× | 1.010× |
 
-i, j, k = Index(3), Index(4), Index(5)
-a = random_tensor(ComplexF64, [i,j])
-b = random_tensor(ComplexF64, [j,k])
-c = with_tensor_backend(:tensorkit) do
-    a * b
-end
-@assert tensor_backend() == :labelledtensors
-set_tensor_backend!(:itensors)
-@assert a * b ≈ c
-set_tensor_backend!(:labelledtensors)
-```
+Ratios above one favor LT. Each ratio compares the two medians for one
+shape before taking the median across shapes. All relative
+reconstruction errors were below 7.32 × 10⁻¹⁵. For half-rank SVD the
+reference is the optimal rank-limited approximation.
 
-The same choice applies to TNQS. LT owns storage, labels, signs and
-truncation. For graded tensors each compatible charge block is sent to
-the selected library. The default backend provides fused and batched
-kernels. A scoped override restores its previous value even after an
-exception. Child tasks inherit the override on Julia 1.11 and later.
+<details>
+<summary>All CPU timings in microseconds · Apple M5 Max</summary>
+
+Medians of 15 calls after two warm-ups. Julia 1.12.7, four Julia threads,
+one OpenBLAS thread, LT 0.1.2, IT 0.9.32 and TK 0.17.2. Bold marks the
+lowest median in each row.
+
+### QR
+
+| Input · matrix shape | CPU LT | CPU IT | CPU TK |
+| :--- | ---: | ---: | ---: |
+| Matrix · 32 × 32 | 52.21 | 73.58 | **49.42** |
+| Matrix · 128 × 128 | **915.4** | 999.7 | 1001 |
+| Matrix · 512 × 512 | **41754** | 42101 | 42858 |
+| MPS · 256 × 128 | **2111** | 2194 | 2241 |
+| Wide · 128 × 256 | **1386** | 1435 | 1505 |
+| Rank 4 · 256 × 256 · grouped | **5906** | 6089 | 6227 |
+| Rank 4 · 256 × 256 · interleaved | **6058** | 6297 | 6413 |
+| U(1) · 512 × 512 · 4 sectors | **3668** | 4208 | 3901 |
+
+### SVD
+
+| Input · matrix shape | CPU LT | CPU IT | CPU TK |
+| :--- | ---: | ---: | ---: |
+| Matrix · 32 × 32 | 105.0 | 128.5 | **99.04** |
+| Matrix · 128 × 128 | **2718** | 2818 | 2727 |
+| Matrix · 512 × 512 | **130878** | 133090 | 131907 |
+| MPS · 256 × 128 | **5947** | 6054 | 6028 |
+| Wide · 128 × 256 | **6305** | 6458 | 6322 |
+| Rank 4 · 256 × 256 · grouped | **19347** | 19958 | 19506 |
+| Rank 4 · 256 × 256 · interleaved | **19462** | 19989 | 19710 |
+| U(1) · 512 × 512 · 4 sectors | **10722** | 11215 | 10848 |
+
+### Half-rank SVD
+
+| Input · matrix shape | CPU LT | CPU IT | CPU TK |
+| :--- | ---: | ---: | ---: |
+| Matrix · 32 × 32 | 100.4 | 116.9 | **93.92** |
+| Matrix · 128 × 128 | **2693** | 2762 | 2728 |
+| Matrix · 512 × 512 | **131608** | 133035 | 132357 |
+| MPS · 256 × 128 | **5968** | 6081 | 6028 |
+| Wide · 128 × 256 | **6315** | 6435 | 6339 |
+| Rank 4 · 256 × 256 · grouped | **19448** | 19961 | 19656 |
+| Rank 4 · 256 × 256 · interleaved | **19473** | 19919 | 19851 |
+| U(1) · 512 × 512 · 4 sectors | **10776** | 11148 | 10908 |
+
+</details>
+
+[Raw samples and errors](benchmarks/results/m5-max-factorizations.csv) ·
+[Method and reproduction instructions](benchmarks/README.md#factorizations)
 
 ## Contraction benchmarks
 
@@ -331,12 +371,10 @@ a fermionic operator to a matrix.
 
 Run `julia --project=. -e 'using Pkg; Pkg.test()'` for the core suite.
 In an environment containing both packages, run `test/itensors.jl` with
-and without the argument `first` to check both import orders. With the
-benchmark environment instantiated, run
-`julia --project=benchmarks test/backends.jl` to check all three backends.
-On a CUDA device, use `julia --project=benchmarks/gpu test/gpu_backends.jl`
-to check storage, products including scalar outputs, QR, SVD and U(1)
-blocks in single and double precision with scalar indexing disabled.
+and without the argument `first` to check both import orders.
+
+The [benchmark instructions](benchmarks/README.md) cover validation of
+contractions, QR, SVD and truncated SVD on CPU and CUDA.
 
 ## Code origins
 

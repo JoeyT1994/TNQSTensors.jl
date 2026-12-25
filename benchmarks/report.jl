@@ -7,9 +7,12 @@ const codes = ("LT", "IT", "TK")
 const names = Dict("matrix" => "Matrix", "MPS" => "MPS", "rank4" => "Rank 4",
     "rank5" => "Rank 5", "U1matrix" => "U(1) matrix", "U1rank4" => "U(1) rank 4")
 
-function parse_results(path)
+function parse_results(path; operation = nothing)
     lines = readlines(path)
     header = split(popfirst!(lines), ',')
+    if !isnothing(operation)
+        popat!(header, 2) == "operation" || error("Expected factorization data")
+    end
     header[1:7] == ["device","family","size","sectors","layout","library","relative_error"] ||
         error("Unexpected file format")
     rounds = length(header) - 7
@@ -19,6 +22,9 @@ function parse_results(path)
     times = Dict{Tuple{eltype(cases), String, String}, Float64}()
     for line in lines
         cols = split(line, ',')
+        if !isnothing(operation)
+            popat!(cols, 2) == operation || continue
+        end
         length(cols) == length(header) || error("Incomplete row")
         device, family, n, q, layout, lib, err = cols
         # Keep measurements taken before the rename readable without rewriting them.
@@ -33,6 +39,7 @@ function parse_results(path)
         all(x -> isfinite(x) && x > 0, samples) || error("Invalid timing")
         times[k] = median(samples)
     end
+    isempty(cases) && error("No matching results")
     devices = unique(k[2] for k in keys(times))
     sort!(devices)
     for c in cases, device in devices, lib in libs
@@ -55,13 +62,13 @@ function cells(times)
     return [parse(Float64, s) == lo ? "**$s**" : s for s in digits]
 end
 
-function table(data, rows)
+function table(data, rows; title = "Contraction · size", describe = label)
     headings = ["$dev $name" for dev in data.devices for name in codes]
-    println("| Contraction · size | ", join(headings, " | "), " |")
+    println("| $title | ", join(headings, " | "), " |")
     println("| :--- |", repeat(" ---: |", length(headings)))
     for c in rows
         times = [cells([data.times[c, dev, lib] for lib in libs]) for dev in data.devices]
-        println("| ", label(c), " | ", join(vcat(times...), " | "), " |")
+        println("| ", describe(c), " | ", join(vcat(times...), " | "), " |")
     end
 end
 
@@ -71,7 +78,25 @@ function representative((family, n, q, layout))
     return n == (family in ("matrix", "MPS") ? 256 : 16)
 end
 
+function factor_label((family, n, sectors, layout))
+    family == "matrix" && return "Matrix · $n × $n"
+    family == "MPS" && return "MPS · $(2n) × $n"
+    family == "wide" && return "Wide · $n × $(2n)"
+    family == "rank4" && return "Rank 4 · $(n^2) × $(n^2) · $layout"
+    family == "U1matrix" && return "U(1) · $n × $n · $sectors sectors"
+    error("Unrecognized factorization shape $family")
+end
+
 function report(path; summary = false)
+    if startswith(readline(path), "device,operation,")
+        for op in ("QR", "SVD", "TruncatedSVD")
+            data = parse_results(path; operation = op)
+            title = op == "TruncatedSVD" ? "Half-rank SVD" : op
+            println("\n### $title\n")
+            table(data, data.cases; title = "Input · matrix shape", describe = factor_label)
+        end
+        return
+    end
     data = parse_results(path)
     if length(data.cases) == 9 && all(c -> c[3] > 1, data.cases)
         return table(data, data.cases)
