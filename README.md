@@ -5,6 +5,20 @@ tensors. It handles dense arrays, tensors with conserved charges and fermionic
 exchange signs. The core uses Adapt.jl, LinearAlgebra and Random. CUDA.jl,
 ITensors.jl and TensorKit.jl are optional.
 
+## Acknowledgments
+
+We used AI coding assistants extensively to develop and optimize this
+library. They likely drew heavily on ideas from both
+[ITensors.jl](https://github.com/ITensor/ITensors.jl) and
+[TensorKit.jl](https://github.com/QuantumKitHub/TensorKit.jl).
+We thank the developers and contributors of both projects.
+
+The labelled indices, tags and prime levels follow
+[ITensors conventions](https://docs.itensor.org/ITensors/stable/IndexType.html).
+The treatment of symmetry sectors and charge blocks shares ideas with
+[TensorKit’s tensor maps](https://quantumkithub.github.io/TensorKit.jl/stable/man/tensors/).
+Both libraries also serve as optional backends and benchmark references.
+
 ## Choosing a tensor backend
 
 FST is the default. The optional Julia extensions can run labelled
@@ -41,7 +55,7 @@ exception. Child tasks inherit the override on Julia 1.11 and later.
 
 For the six small interleaved products below, FST had lower median
 times than TensorKit (TK) on both the Xeon and the V100S. The median
-of the six TensorKit/FST time ratios was **1.14× on CPU and 1.91× on GPU**.
+of the six TensorKit/FST time ratios was **1.22× on CPU and 2.02× on GPU**.
 
 When shared and free legs are mixed, FST reuses CPU buffers for index
 matching and data movement. For small GPU products a single kernel
@@ -53,12 +67,12 @@ At MPS bond dimension 64 the Apple result changed order between runs.
 
 | Contraction | Xeon FST | Xeon TK | V100S FST | V100S TK | M5 Max FST | M5 Max TK |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| MPS · 16 | 6.19 | 7.44 | 18.48 | 41.73 | 3.79 | 5.46 |
-| MPS · 64 | 146.59 | 155.09 | 31.43 | 52.12 | 195.33 | 198.50 |
-| Rank 4 · 4 | 3.35 | 4.17 | 18.70 | 40.53 | 1.42 | 3.08 |
-| Rank 4 · 8 | 47.95 | 56.45 | 31.05 | 51.38 | 45.92 | 48.46 |
-| Rank 5 · 4 | 7.79 | 8.49 | 19.55 | 44.87 | 4.17 | 5.75 |
-| Rank 5 · 8 | 141.68 | 157.26 | 33.41 | 54.17 | 196.25 | 199.21 |
+| MPS · 16 | 6.17 | 7.29 | 17.77 | 41.18 | 3.79 | 5.46 |
+| MPS · 64 | 144.60 | 157.06 | 28.90 | 49.52 | 195.33 | 198.50 |
+| Rank 4 · 4 | 3.07 | 4.30 | 18.15 | 41.44 | 1.42 | 3.08 |
+| Rank 4 · 8 | 61.56 | 107.55 | 28.60 | 50.48 | 45.92 | 48.46 |
+| Rank 5 · 4 | 6.80 | 8.61 | 18.16 | 44.33 | 4.17 | 5.75 |
+| Rank 5 · 8 | 138.06 | 157.18 | 28.82 | 49.01 | 196.25 | 199.21 |
 
 ### Changing shapes and index orders
 
@@ -74,43 +88,51 @@ median total time for one shuffled pass through all 48 products.
 
 | Hardware | Repeated wins | Repeated ratio | Shuffled wins | Shuffled ratio | FST pass (µs) | TK pass (µs) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Xeon 8268 | 44/48 | 1.31× | 46/48 | 1.50× | 571.0 | 865.7 |
+| Xeon 8268 | 46/48 | 1.37× | 48/48 | 1.75× | 795.4 | 1357.9 |
 | V100S | 48/48 | 2.02× | 48/48 | 1.98× | 1521.2 | 2889.2 |
 | M5 Max | 48/48 | 1.52× | 48/48 | 1.72× | 384.6 | 527.1 |
 
-The CPU rows include [buffer reuse across sizes](benchmarks/README.md#reusing-buffers-across-sizes).
-The V100S row and the standard suite used the preceding version, which
-has the same CUDA code. With synchronization after every product,
-the GPU pass took longer than either CPU pass.
+The [Xeon run](benchmarks/README.md#shared-axes-in-different-orders)
+includes the latest packing changes. The M5 Max and V100S rows use the
+earlier versions documented in the benchmark notes. The GPU pass took
+longer than either CPU pass with synchronization after each product.
 
 ### U(1) contractions on CPU
 
-On an **Apple M5 Max** with four Julia threads and one OpenBLAS thread,
-FST had the lowest median time in all nine cases in each of three runs.
-The median TensorKit/FST ratio was **1.92×**. With one Julia thread,
-the median ratio was **1.00×**. The largest gains came from multiplying
+On a **Xeon Platinum 8268**, FST had the lowest median time in all nine
+grouped cases in each of three four-thread runs. The median TensorKit/FST
+time ratio was **1.80×** with four Julia threads and **1.02×** with one.
+OpenBLAS used one thread throughout. The largest gains came from running
 independent charge blocks in parallel.
 
+These results varied across nodes. In the shorter [37-case suite](#paired-cpu-and-gpu-measurements),
+FST led TensorKit in seven of nine U(1) cases on a second Xeon node
+and four of nine on the CPU of the V100S host. The [threading comparison](benchmarks/README.md#threading-and-node-variation)
+includes a separate run with four BLAS threads. In that comparison
+FST with four Julia threads led TensorKit with four BLAS threads in
+five of nine U(1) cases, with a median ratio of 1.02×.
+
 Times are **microseconds per product**. IT denotes ITensors and TK
-denotes TensorKit. Each one-thread median uses 60 samples. Each
-four-thread median pools 180 samples from three Julia processes.
-The last column compares the four-thread times.
+denotes TensorKit. Parentheses give the Julia thread count. Each
+one-thread median uses 60 samples. Four-thread medians pool 180
+samples from three processes. Ratios use unrounded medians.
 
 | Contraction · size | Sectors | FST (1) | IT (1) | TK (1) | FST (4) | IT (4) | TK (4) | TK/FST (4) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Matrix · 512 | 2 | 5268 | 5346 | 5261 | 2732 | 5299 | 5245 | 1.92× |
-| Matrix · 512 | 4 | 1329 | 1353 | 1332 | 455.5 | 1356 | 1330 | 2.92× |
-| Matrix · 512 | 8 | 341.9 | 351.6 | 343.1 | 152.8 | 355.4 | 344.6 | 2.26× |
-| Matrix · 512 | 16 | 92.67 | 102.5 | 93.88 | 85.92 | 104.5 | 94.92 | 1.10× |
-| Matrix · 512 | 32 | 28.00 | 41.67 | 30.48 | 28.04 | 42.02 | 30.42 | 1.08× |
-| Rank 4 · 8 | 4 | 3.35 | 42.81 | 3.92 | 3.58 | 44.38 | 4.08 | 1.14× |
-| Rank 4 · 16 | 4 | 94.79 | 148.6 | 95.02 | 84.23 | 151.1 | 96.15 | 1.14× |
-| Rank 4 · 24 | 4 | 1006 | 1138 | 1009 | 526.4 | 1153 | 1011 | 1.92× |
-| Rank 4 · 32 | 4 | 5581 | 5842 | 5573 | 2705 | 5874 | 5588 | 2.07× |
+| Matrix · 512 | 2 | 2976 | 3343 | 3603 | 1777 | 3491 | 3073 | 1.73× |
+| Matrix · 512 | 4 | 1152 | 1461 | 1154 | 541.5 | 1472 | 1161 | 2.14× |
+| Matrix · 512 | 8 | 249.7 | 350.9 | 250.0 | 149.3 | 376.0 | 269.2 | 1.80× |
+| Matrix · 512 | 16 | 94.93 | 163.1 | 97.98 | 49.80 | 166.7 | 103.8 | 2.08× |
+| Matrix · 512 | 32 | 38.47 | 97.94 | 42.96 | 38.89 | 99.54 | 43.27 | 1.11× |
+| Rank 4 · 8 | 4 | 5.69 | 115.3 | 6.96 | 6.51 | 127.1 | 7.60 | 1.17× |
+| Rank 4 · 16 | 4 | 79.60 | 259.5 | 81.03 | 80.47 | 283.1 | 91.21 | 1.13× |
+| Rank 4 · 24 | 4 | 643.6 | 1095 | 639.0 | 471.8 | 1506 | 954.5 | 2.02× |
+| Rank 4 · 32 | 4 | 3255 | 4460 | 3266 | 1640 | 4779 | 3363 | 2.05× |
 
-The [benchmark notes and samples](benchmarks/README.md#cpu-charge-blocks)
-cover the grouped layouts measured here. Unequal sector sizes and
-interleaving can change the balance of work across threads.
+On the [M5 Max](benchmarks/README.md#cpu-charge-blocks), the corresponding
+median ratios were **1.93×** with four Julia threads and **1.01×** with
+one. The suite uses equal degeneracies within each leg. Uneven sector
+sizes can change the balance of work between threads.
 
 ### Paired CPU and GPU measurements
 
@@ -129,48 +151,43 @@ state (MPS). Legs are grouped unless marked interleaved.
 
 | Contraction · size | CPU FST | CPU IT | CPU TK | GPU FST | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Matrix · 256 | **1790** | 1800 | 1800 | **66.23** | 69.07 | 66.53 |
-| MPS · 256 | **6641** | 6735 | 6716 | **137.5** | 140.2 | 139.2 |
-| Rank 4 · 16 | **1437** | 1446 | 1438 | **64.08** | 66.43 | 65.69 |
-| Rank 5 · 16 | 5592 | 5633 | **5571** | **137.2** | 140.2 | 139.9 |
-| MPS · 256 · interleaved | **6480** | 6618 | 6521 | **150.1** | 155.8 | 150.7 |
-| Rank 4 · 16 · interleaved | **1615** | 1823 | 2028 | 83.31 | 85.91 | **83.10** |
-| Rank 5 · 16 · interleaved | **6216** | 6582 | 6597 | 155.3 | 157.4 | **154.9** |
-| U(1) matrix · 512 · 8 sectors | 248.9 | 337.7 | **245.4** | **37.92** | 203.8 | 190.6 |
-| U(1) rank 4 · 16 · 4 sectors | 83.43 | 258.3 | **79.31** | **56.81** | 2126 | 151.0 |
+| Matrix · 256 | **1531** | 1980 | 1890 | **64.22** | 66.49 | 65.85 |
+| MPS · 256 | **3414** | 5750 | 5619 | **138.2** | 140.4 | 140.2 |
+| Rank 4 · 16 | **937.1** | 1537 | 1496 | **63.87** | 66.71 | 65.54 |
+| Rank 5 · 16 | **3659** | 6347 | 6272 | **122.5** | 125.4 | 123.9 |
+| MPS · 256 · interleaved | **4332** | 6669 | 6396 | 138.4 | 142.6 | **137.5** |
+| Rank 4 · 16 · interleaved | **1220** | 1896 | 1986 | **74.32** | 76.18 | 75.18 |
+| Rank 5 · 16 · interleaved | **3971** | 6551 | 6161 | 133.1 | 135.7 | **130.0** |
+| U(1) matrix · 512 · 8 sectors | 407.0 | 355.7 | **259.1** | **33.24** | 193.6 | 179.1 |
+| U(1) rank 4 · 16 · 4 sectors | 269.9 | 267.8 | **83.84** | **49.22** | 2139 | 151.6 |
 
-At larger sizes the GPU gap narrowed. FST took 1.698 ms for rank 4 at
-dimension 32, compared with 1.763 ms for IT and 1.737 ms for TK. At
-dimension 16, TK led by less than 1% for interleaved rank 4 and rank 5.
-[Reusing CPU buffers](benchmarks/README.md#large-interleaved-contractions)
-cut warm allocations for rank 4 at dimension 32 from 48 to 16 MiB.
-
-This paired run predates the [CPU charge-block changes](#u1-contractions-on-cpu).
-On this run TK had the lowest CPU median and FST had the lowest GPU
-median in all nine U(1) cases. With 32 sectors, FST took 34.68 µs on the GPU, IT took
-525.4 µs and TK took 469.3 µs. Small differences can vary across runs.
+On this node, FST had the lowest median CPU time in 31 of 37 cases.
+On the V100S, FST led both other packages on all nine U(1) products.
+The dense results were closer. For example, TensorKit took 130.0 µs
+for the interleaved rank-5 product at dimension 16 and FST took 133.1 µs.
+Small differences can vary across runs.
 
 <details>
 <summary>Dense, grouped legs (16 cases)</summary>
 
 | Contraction · size | CPU FST | CPU IT | CPU TK | GPU FST | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Matrix · 16 | **1.84** | 2.86 | 2.50 | **29.10** | 30.68 | 30.15 |
-| Matrix · 64 | 35.93 | 33.69 | **32.79** | **39.62** | 41.31 | 40.41 |
-| Matrix · 256 | **1790** | 1800 | 1800 | **66.23** | 69.07 | 66.53 |
-| Matrix · 1024 | **83512** | 85343 | 85293 | 1737 | 1736 | **1643** |
-| MPS · 16 | **4.32** | 5.90 | 5.09 | **29.59** | 31.20 | 30.89 |
-| MPS · 64 | **115.0** | 118.4 | 117.8 | **39.65** | 41.92 | 41.40 |
-| MPS · 256 | **6641** | 6735 | 6716 | **137.5** | 140.2 | 139.2 |
-| MPS · 512 | **42384** | 42445 | 42557 | **896.6** | 900.5 | 898.6 |
-| Rank 4 · 4 | **1.83** | 3.31 | 2.72 | **27.92** | 30.73 | 29.61 |
-| Rank 4 · 8 | 48.58 | **40.05** | 41.99 | **38.84** | 41.10 | 40.49 |
-| Rank 4 · 16 | **1437** | 1446 | 1438 | **64.08** | 66.43 | 65.69 |
-| Rank 4 · 32 | **83814** | 83825 | 85475 | **1629** | 1642 | 1638 |
-| Rank 5 · 4 | **4.22** | 5.92 | 5.16 | **29.79** | 32.46 | 31.09 |
-| Rank 5 · 8 | **115.0** | 119.4 | 117.4 | **39.95** | 42.96 | 41.95 |
-| Rank 5 · 16 | 5592 | 5633 | **5571** | **137.2** | 140.2 | 139.9 |
-| Rank 5 · 24 | 58637 | **58416** | 58530 | **1138** | 1142 | 1145 |
+| Matrix · 16 | **1.84** | 2.73 | 2.49 | **30.41** | 32.31 | 31.16 |
+| Matrix · 64 | **33.06** | 34.00 | 34.01 | **40.62** | 42.81 | 41.76 |
+| Matrix · 256 | **1531** | 1980 | 1890 | **64.22** | 66.49 | 65.85 |
+| Matrix · 1024 | **24780** | 85703 | 85335 | 1737 | 1733 | **1644** |
+| MPS · 16 | **4.18** | 5.63 | 5.21 | **28.96** | 30.98 | 30.78 |
+| MPS · 64 | 202.5 | 128.1 | **122.8** | **39.54** | 41.90 | 41.04 |
+| MPS · 256 | **3414** | 5750 | 5619 | **138.2** | 140.4 | 140.2 |
+| MPS · 512 | **13525** | 42955 | 42752 | **896.6** | 899.9 | 898.2 |
+| Rank 4 · 4 | **2.03** | 3.48 | 2.76 | **28.33** | 30.29 | 29.50 |
+| Rank 4 · 8 | **36.25** | 38.40 | 37.08 | **39.28** | 41.10 | 40.21 |
+| Rank 4 · 16 | **937.1** | 1537 | 1496 | **63.87** | 66.71 | 65.54 |
+| Rank 4 · 32 | **25305** | 85822 | 86047 | 1634 | 1634 | **1633** |
+| Rank 5 · 4 | **9.47** | 11.39 | 9.93 | **30.11** | 31.49 | 30.35 |
+| Rank 5 · 8 | **104.2** | 107.9 | 105.4 | **37.22** | 39.22 | 39.49 |
+| Rank 5 · 16 | **3659** | 6347 | 6272 | **122.5** | 125.4 | 123.9 |
+| Rank 5 · 24 | **17822** | 58856 | 58820 | 983.1 | **982.7** | 1001 |
 
 </details>
 
@@ -179,18 +196,18 @@ median in all nine U(1) cases. With 32 sectors, FST took 34.68 µs on the GPU, I
 
 | Contraction · size | CPU FST | CPU IT | CPU TK | GPU FST | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| MPS · 16 · interleaved | **6.19** | 10.04 | 7.44 | **18.48** | 45.00 | 41.73 |
-| MPS · 64 · interleaved | **146.6** | 167.0 | 155.1 | **31.43** | 55.48 | 52.12 |
-| MPS · 256 · interleaved | **6480** | 6618 | 6521 | **150.1** | 155.8 | 150.7 |
-| MPS · 512 · interleaved | **46744** | 47663 | 48204 | **938.6** | 955.5 | 951.5 |
-| Rank 4 · 4 · interleaved | **3.35** | 6.72 | 4.17 | **18.70** | 45.63 | 40.53 |
-| Rank 4 · 8 · interleaved | **47.95** | 60.33 | 56.45 | **31.05** | 56.75 | 51.38 |
-| Rank 4 · 16 · interleaved | **1615** | 1823 | 2028 | 83.31 | 85.91 | **83.10** |
-| Rank 4 · 32 · interleaved | **89471** | 99072 | 93809 | **1698** | 1763 | 1737 |
-| Rank 5 · 4 · interleaved | **7.79** | 12.91 | 8.49 | **19.55** | 47.88 | 44.87 |
-| Rank 5 · 8 · interleaved | **141.7** | 163.4 | 157.3 | **33.41** | 58.10 | 54.17 |
-| Rank 5 · 16 · interleaved | **6216** | 6582 | 6597 | 155.3 | 157.4 | **154.9** |
-| Rank 5 · 24 · interleaved | 60905 | 68744 | **60316** | **1135** | 1160 | 1162 |
+| MPS · 16 · interleaved | **6.17** | 10.26 | 7.29 | **17.77** | 43.76 | 41.18 |
+| MPS · 64 · interleaved | **144.6** | 168.9 | 157.1 | **28.90** | 53.22 | 49.52 |
+| MPS · 256 · interleaved | **4332** | 6669 | 6396 | 138.4 | 142.6 | **137.5** |
+| MPS · 512 · interleaved | **27312** | 47862 | 43631 | **833.6** | 850.8 | 844.5 |
+| Rank 4 · 4 · interleaved | **3.07** | 7.11 | 4.30 | **18.15** | 45.66 | 41.44 |
+| Rank 4 · 8 · interleaved | **61.56** | 105.2 | 107.6 | **28.60** | 53.50 | 50.48 |
+| Rank 4 · 16 · interleaved | **1220** | 1896 | 1986 | **74.32** | 76.18 | 75.18 |
+| Rank 4 · 32 · interleaved | **38138** | 97262 | 87760 | **1536** | 1564 | 1557 |
+| Rank 5 · 4 · interleaved | **6.80** | 11.55 | 8.61 | **18.16** | 47.34 | 44.33 |
+| Rank 5 · 8 · interleaved | **138.1** | 162.7 | 157.2 | **28.82** | 53.42 | 49.01 |
+| Rank 5 · 16 · interleaved | **3971** | 6551 | 6161 | 133.1 | 135.7 | **130.0** |
+| Rank 5 · 24 · interleaved | **30479** | 63141 | 59894 | **949.6** | 971.6 | 978.5 |
 
 </details>
 
@@ -199,20 +216,21 @@ median in all nine U(1) cases. With 32 sectors, FST took 34.68 µs on the GPU, I
 
 | Contraction · size | CPU FST | CPU IT | CPU TK | GPU FST | GPU IT | GPU TK |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| U(1) matrix · 512 · 2 sectors | 3139 | 3468 | **3119** | **110.7** | 124.9 | 111.4 |
-| U(1) matrix · 512 · 4 sectors | 790.8 | 957.9 | **782.6** | **94.07** | 116.0 | 100.3 |
-| U(1) matrix · 512 · 8 sectors | 248.9 | 337.7 | **245.4** | **37.92** | 203.8 | 190.6 |
-| U(1) matrix · 512 · 16 sectors | 99.93 | 153.8 | **96.94** | **33.59** | 285.1 | 257.7 |
-| U(1) matrix · 512 · 32 sectors | 51.81 | 95.74 | **41.55** | **34.68** | 525.4 | 469.3 |
-| U(1) rank 4 · 8 · 4 sectors | 8.32 | 113.8 | **6.66** | **46.33** | 2148 | 138.3 |
-| U(1) rank 4 · 16 · 4 sectors | 83.43 | 258.3 | **79.31** | **56.81** | 2126 | 151.0 |
-| U(1) rank 4 · 24 · 4 sectors | 624.5 | 1019 | **622.2** | **182.1** | 2411 | 209.1 |
-| U(1) rank 4 · 32 · 4 sectors | 3183 | 4250 | **3164** | **192.7** | 3012 | 227.4 |
+| U(1) matrix · 512 · 2 sectors | 3091 | 3355 | **2948** | **101.7** | 119.5 | 105.0 |
+| U(1) matrix · 512 · 4 sectors | **445.5** | 1042 | 832.5 | **85.34** | 115.5 | 98.87 |
+| U(1) matrix · 512 · 8 sectors | 407.0 | 355.7 | **259.1** | **33.24** | 193.6 | 179.1 |
+| U(1) matrix · 512 · 16 sectors | 365.2 | 162.7 | **102.2** | **26.56** | 283.3 | 256.4 |
+| U(1) matrix · 512 · 32 sectors | **43.55** | 98.61 | 44.32 | **29.29** | 523.4 | 472.5 |
+| U(1) rank 4 · 8 · 4 sectors | **5.31** | 114.5 | 6.50 | **38.42** | 2147 | 131.4 |
+| U(1) rank 4 · 16 · 4 sectors | 269.9 | 267.8 | **83.84** | **49.22** | 2139 | 151.6 |
+| U(1) rank 4 · 24 · 4 sectors | 643.6 | 1082 | **632.6** | **170.0** | 2431 | 208.9 |
+| U(1) rank 4 · 32 · 4 sectors | **1617** | 4254 | 3219 | **186.7** | 3003 | 223.1 |
 
 </details>
 
 [Shapes, methodology and reproduction](benchmarks/README.md) ·
-[Raw CPU and GPU samples](benchmarks/results/popeye-small.csv) ·
+[Raw CPU and GPU samples](benchmarks/results/popeye-parallel.csv) ·
+[Before CPU parallelism](benchmarks/results/popeye-small.csv) ·
 [Before the small-product changes](benchmarks/results/popeye-0.1.1.csv) ·
 [v0.1.0 baseline](benchmarks/results/popeye.csv) ·
 [Apple M5 Max version comparison](benchmarks/comparison.md)
@@ -304,10 +322,8 @@ On a CUDA device, use `julia --project=benchmarks/gpu test/gpu_backends.jl`
 to check storage, products including scalar outputs, QR, SVD and U(1)
 blocks in single and double precision with scalar indexing disabled.
 
-## Origins
+## Code origins
 
 The tensor code and tests were extracted from
 [TensorNetworkQuantumSimulator.jl](https://github.com/JoeyT1994/TensorNetworkQuantumSimulator.jl/tree/bb8fc49140bfe523c1bff6d93fc4e1ff13095ab6).
-The index-based notation follows the conventions of
-[ITensors.jl](https://github.com/ITensor/ITensors.jl).
 See the [MIT license](LICENSE).
