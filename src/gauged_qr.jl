@@ -94,7 +94,7 @@ function apply_weight!(dest, src, M; take_adjoint = false)
     end
 end
 
-function TI.fused_gauged_qr(ψ::Tensor, right, envs::Vector, cutoff)
+function TI.fused_gauged_qr(ψ::Tensor, right, envs::Vector, cutoff; reduce_only = false)
     (isempty(envs) || TI.isgraded(ψ)) && return nothing
     setup = fused_setup(ψ, envs)
     isnothing(setup) && return nothing
@@ -112,13 +112,29 @@ function TI.fused_gauged_qr(ψ::Tensor, right, envs::Vector, cutoff)
     any(isnothing, weights) && return nothing
     left = first.(slots)
     order = [left; findall(!, covered)]
-    buffers = fused_buffers(data, eltype(data), length(data))
-    Q, R = weighted_qr(data, dims, order, weights, buffers)
+    d = dims[first(left)]
+    if reduce_only && length(left) == 1 && d <= length(data) ÷ d
+        # With a single weight the unweighted identity is just its
+        # conjugated pseudo-inverse. The site contracts by transpose.
+        w = only(weights)
+        packed = first(left) == 1 ? data : permutedims(reshape(data, dims...), order)
+        M = reshape(packed, d, :)
+        if w.forward isa LinearAlgebra.Diagonal
+            Q = diagonal_matrix(w.inverse.diag)
+            R = w.forward.diag .* M
+        else
+            Q = conj.(w.inverse)
+            R = transpose(w.forward) * M
+        end
+    else
+        buffers = fused_buffers(data, eltype(data), length(data))
+        Q, R = weighted_qr(data, dims, order, weights, buffers, reduce_only)
+    end
     q = Index(size(R, 1), "Link,qr")
     return TI.wrap_array(Q, Index[legs[left]; q]), TI.wrap_array(R, Index[q; rest])
 end
 
-function weighted_qr(data::DenseVector{T}, dims, order, weights, (a, b)) where {T}
+function weighted_qr(data::DenseVector{T}, dims, order, weights, (a, b), reduce_only) where {T}
     n = length(data)
     x, y = view(a, 1:n), view(b, 1:n)
     pack!(dest) = permutedims!(reshape(dest, dims[order]...), reshape(data, dims...), order)
@@ -134,21 +150,26 @@ function weighted_qr(data::DenseVector{T}, dims, order, weights, (a, b)) where {
     # buffer so QR can overwrite its input without modifying the state.
     A = reshape(y, rows, :)
     LinearAlgebra.transpose!(A, reshape(x, :, rows))
-    _, τ = LinearAlgebra.LAPACK.geqrf!(A)
-    k = length(τ)
-    R = LinearAlgebra.triu!(A[1:k, :])
+    k = min(size(A)...)
     Q = similar(data, rows, k)
-
-    # Wψ = QR implies W⁻¹Q = ψ/R when no directions were discarded.
-    # Skip the solve if the estimated loss exceeds a quarter of the digits.
-    if k == size(R, 2) && all(w -> w.invertible, weights) &&
-            qr_condition(R, x) < eps(real(T))^(-0.25)
-        pack!(Q)
-        return LinearAlgebra.rdiv!(Q, LinearAlgebra.UpperTriangular(R)), R
+    if reduce_only && rows == k
+        # Preserve the weighted side and apply the inverse weights to I.
+        # The solve below requires a triangular R and cannot be used here.
+        R = copy(A)
+        copyto!(view(A, :, 1:k), I)
+    else
+        _, τ = LinearAlgebra.LAPACK.geqrf!(A)
+        R = LinearAlgebra.triu!(A[1:k, :])
+        # Wψ = QR implies W⁻¹Q = ψ/R when no directions were discarded.
+        # Skip the solve if the estimated loss exceeds a quarter of the digits.
+        if k == size(R, 2) && all(w -> w.invertible, weights) &&
+                qr_condition(R, x) < eps(real(T))^(-0.25)
+            pack!(Q)
+            return LinearAlgebra.rdiv!(Q, LinearAlgebra.UpperTriangular(R)), R
+        end
+        LinearAlgebra.LAPACK.orgqr!(view(A, :, 1:k), τ)
     end
 
-    # Otherwise form the thin Q and apply the pseudo-inverses explicitly.
-    LinearAlgebra.LAPACK.orgqr!(view(A, :, 1:k), τ)
     x, y = view(y, 1:(rows * k)), view(x, 1:(rows * k))
     for w in weights
         apply_weight!(y, x, w.inverse; take_adjoint = true)

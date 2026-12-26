@@ -1,6 +1,6 @@
 """
 Tensor operations shared by the public API, algorithms and optional device extensions.
-See the package README for index and factorization conventions.
+See `docs/usage.md` for index and factorization conventions.
 """
 module TensorInterface
 
@@ -202,6 +202,16 @@ absorb a square root of `S`.
 function factorize_svd end
 
 """
+    randomized_svd(M, maxdim; cutoff = nothing, trunc = nothing, rng = nothing)
+
+Try a dense, aggressively truncated SVD. Return `(; U, S, Vt, err)` or
+`nothing` to request the ordinary solver. The error is the squared
+relative Frobenius residual of the returned rank-maxdim approximation.
+"""
+function randomized_svd end
+function sketch_eligible end
+
+"""
     truncated_svd(t, left; trunc)
 
 Return `(U, S, V)` with `U * S * V` the approximation selected by `trunc`.
@@ -300,16 +310,25 @@ function kept_count(s::AbstractVector{<:Real}, st::TruncationStrategy)
     return k
 end
 
+"""
+    isometric_split(M, qr_factors)
+
+Return an isometry and a reduced matrix whose product is M. Use the
+identity for a square or wide input. The second factor need not be triangular.
+"""
+function isometric_split end
+
 # Optional kernels
 """
-    fused_gauged_qr(ψ, right, envs, cutoff)
+    fused_gauged_qr(ψ, right, envs, cutoff; reduce_only = false)
 
 Weight the external legs of `ψ` by the square roots of their environments
 and split by QR with `right` on R. Undo the weights on Q using pseudo-inverses,
 discarding environment eigenvalues at or below `cutoff` in magnitude.
+With `reduce_only`, a square or wide matrix uses the identity before unweighting.
 Return `(Q, R)` or `nothing` for the generic tensor implementation.
 """
-fused_gauged_qr(ψ, right, envs, cutoff) = nothing
+fused_gauged_qr(ψ, right, envs, cutoff; reduce_only = false) = nothing
 
 """
     fused_norm_message(ψ, sinds, incoming)
@@ -524,10 +543,11 @@ The batch of `b[k] * factors[k]`, with `factors` on the device of `b`.
 function batched_scale end
 
 """
-    batched_qr(b, lefts)
+    batched_qr(b, lefts; reduce_only = false)
 
 The factors `Q` and `R` of every `b[k]`, as two batches, with the legs `lefts[k]` on `Q`. The batch `R` is
-on the CPU in double precision.
+on the CPU in double precision. With `reduce_only`, use an identity isometry
+for each charge block where QR would leave the row count unchanged.
 """
 function batched_qr end
 

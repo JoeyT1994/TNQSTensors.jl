@@ -75,7 +75,7 @@ end
 # eligible. User callbacks may have state or their own threading policy.
 function factor_blocks(f::F, matrices) where {F}
     if length(matrices) < 2 || Threads.nthreads() == 1 ||
-            !(f === robust_svd || f === matrix_qr_factors) ||
+            !(f === robust_svd || f === matrix_qr_factors || f === TI.isometric_split) ||
             !(eltype(matrices) <: Matrix{<:LinearAlgebra.BlasFloat}) ||
             LinearAlgebra.BLAS.get_num_threads() != 1
         return map(f, matrices)
@@ -110,10 +110,18 @@ end
 bond(F::BlockSVD; tags) = bond(F.U, length.(F.s); tags)
 
 # `rank(s)` returns how many of all singular values, in decreasing order, to keep, and the error.
-function block_svd(t::Tensor, left, rank = nothing, matrix_svd = robust_svd)
+function block_svd(t::Tensor, left, rank = nothing, matrix_svd = robust_svd;
+        randomized::Bool = false, maxdim = nothing, cutoff = nothing, trunc = nothing, rng = nothing, measure_error = false)
     rows = row_legs(t, left)
     cols = TI.uniqueinds(t, rows)
     B = blocks_of(t, rows, cols)
+    # A global rank across charges cannot be allocated from separate sketches.
+    if randomized && isnothing(B.symmetry) && matrix_svd === robust_svd
+        F = range_svd(only(B.matrices), maxdim, measure_error; cutoff, trunc, rng)
+        if !isnothing(F)
+            return BlockSVD(similar_blocks(B, [F.U]), [F.S], similar_blocks(B, [F.Vt]), rows, cols, Float64(F.err))
+        end
+    end
     Fs = factor_blocks(matrix_svd, B.matrices)
     U, Vt = similar_blocks(B, [F.U for F in Fs]), similar_blocks(B, [F.Vt for F in Fs])
     isnothing(rank) && return BlockSVD(U, [F.S for F in Fs], Vt, rows, cols, 0.0)
@@ -191,26 +199,42 @@ function svd_tensors(F::BlockSVD, u::Index, v::Index)
     return tensor_of_blocks(F.U, F.rows, (u,)), S, tensor_of_blocks(F.Vt, (TI.dag(v),), F.cols)
 end
 
-function LinearAlgebra.svd(t::Tensor, left; lefttags = "Link,u", righttags = "Link,v", maxdim = nothing, cutoff = nothing, mindim = nothing, matrix_svd = robust_svd)
+"""
+    svd(t::Tensor, left; maxdim = nothing, cutoff = nothing, randomized = false, rng = nothing)
+
+Split a labelled tensor across `left`. With `randomized = true`, a native dense
+split may use a randomized range finder if the smaller dimension is at least
+192 and `maxdim` is at most one eighth of it. A local fixed seed is used
+unless `rng` is supplied. The default uses the full spectrum.
+"""
+function LinearAlgebra.svd(t::Tensor, left; lefttags = "Link,u", righttags = "Link,v",
+        maxdim = nothing, cutoff = nothing, mindim = nothing, matrix_svd = robust_svd,
+        randomized::Bool = false, rng = nothing)
     return factorize_small_on_cpu(t, left) do t
-        F = block_svd(t, left, svd_rank(maxdim, cutoff, mindim), matrix_svd)
+        F = block_svd(t, left, svd_rank(maxdim, cutoff, mindim), matrix_svd; randomized, maxdim, cutoff, rng)
         svd_tensors(F, bond(F; tags = lefttags), bond(F; tags = righttags))
     end
 end
 
-function TI.truncated_svd(t::Tensor, left; trunc::TI.TruncationStrategy, matrix_svd = robust_svd)
+function TI.truncated_svd(t::Tensor, left; trunc::TI.TruncationStrategy,
+        matrix_svd = robust_svd, randomized::Bool = false, rng = nothing)
     return factorize_small_on_cpu(t, left) do t
-        F = block_svd(t, left, s -> (TI.kept_count(s, trunc), 0.0), matrix_svd)
+        F = block_svd(t, left, s -> (TI.kept_count(s, trunc), 0.0), matrix_svd; randomized, maxdim = trunc.maxdim, trunc, rng)
         svd_tensors(F, bond(F; tags = "Link,u"), bond(F; tags = "Link,v"))
     end
 end
 
-function TI.factorize_svd(t::Tensor, left; ortho = "left", tags = "Link,fact", maxdim = nothing, cutoff = nothing, mindim = nothing, matrix_svd = robust_svd)
+function TI.factorize_svd(t::Tensor, left; ortho = "left", tags = "Link,fact",
+        maxdim = nothing, cutoff = nothing, mindim = nothing, matrix_svd = robust_svd,
+        randomized::Bool = false, rng = nothing)
     ortho in ("left", "right", "none") || throw(ArgumentError("ortho must be \"left\", \"right\" or \"none\", got $(repr(ortho))."))
-    return factorize_small_on_cpu(t -> split_svd(t, left, ortho, tags, svd_rank(maxdim, cutoff, mindim), matrix_svd), t, left)
+    return factorize_small_on_cpu(t, left) do t
+        rank = svd_rank(maxdim, cutoff, mindim)
+        split_svd(t, left, ortho, tags, rank, matrix_svd; randomized, maxdim, cutoff, rng)
+    end
 end
-function split_svd(t::Tensor, left, ortho, tags, rank, matrix_svd)
-    F = block_svd(t, left, rank, matrix_svd)
+function split_svd(t::Tensor, left, ortho, tags, rank, matrix_svd; kwargs...)
+    F = block_svd(t, left, rank, matrix_svd; measure_error = true, kwargs...)
     l = bond(F; tags = something(tags, "Link,fact"))
     weight(s) = ortho == "none" ? sqrt.(s) : s
     L = ortho == "left" ? F.U : similar_blocks(F.U, [U .* transpose(weight(s)) for (U, s) in zip(F.U.matrices, F.s)])
@@ -260,6 +284,15 @@ function matrix_qr_factors(M::Matrix{T}) where {T <: LinearAlgebra.BlasFloat}
     return generic_qr(M)
 end
 
+function TI.isometric_split(M, qr_factors = matrix_qr_factors)
+    m, n = size(M)
+    m > n && return qr_factors(M)
+    Q = similar(M, m, m)
+    copyto!(Q, I)
+    # A dense reshape may alias the input tensor.
+    return Q, copy(M)
+end
+
 matrix_qr_factors(M) = generic_qr(M)
 function generic_qr(M)
     F = LinearAlgebra.qr(M)
@@ -286,7 +319,7 @@ function split_qr(t::Tensor, left, tags, matrix_qr)
 end
 
 # t = L R with the bond's weights on R (`ortho = "left"`) or L (`"right"`), truncated if asked to.
-function LinearAlgebra.factorize(t::Tensor, left...; ortho = "left", tags = "Link,fact", maxdim = nothing, cutoff = nothing, matrix_qr = matrix_qr_factors, kwargs...)
+function LinearAlgebra.factorize(t::Tensor, left...; ortho = "left", tags = "Link,fact", maxdim = nothing, cutoff = nothing, matrix_qr = TI.isometric_split, kwargs...)
     rows = row_legs(t, flatten_legs(left...))
     if !isnothing(maxdim) || !isnothing(cutoff) || !(ortho in ("left", "right"))
         L, R, _, _ = TI.factorize_svd(t, rows; ortho, tags, maxdim, cutoff, kwargs...)

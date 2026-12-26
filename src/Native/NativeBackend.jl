@@ -15,6 +15,7 @@ include("layout.jl")
 include("tensor.jl")
 include("contract.jl")
 include("factorize.jl")
+include("randomized_svd.jl")
 include("batch.jl")
 
 # What the fused kernels need to see of a tensor: its flat data and dimensions.

@@ -1,9 +1,67 @@
 # Tensor benchmarks
 
+This directory contains the [factorization tables](measurements.md#factorization-benchmarks),
+[contraction tables](measurements.md#contraction-benchmarks) and [raw samples](results/).
+The timings describe the listed hardware, package revisions and thread
+settings. Use the scripts below to repeat the measurements on your own system.
+
+- [Weighted splits and randomized SVD](#weighted-splits-and-randomized-svd)
+- [Factorizations](#factorizations)
+- [Pairwise contractions](#pairwise-tensor-contractions)
+- [Interleaved contractions](#small-interleaved-contractions)
+- [CPU charge blocks](#cpu-charge-blocks)
+
+## Weighted splits and randomized SVD
+
+[Apple M5 Max samples](results/m5-max-reductions.csv) ·
+[Popeye V100S samples](results/popeye-v100s-reductions.csv)
+
+These measurements compare two paths within LabelledTensors 0.1.3.
+Both use Julia 1.12.7, four Julia threads, one BLAS thread and `ComplexF64`.
+Popeye job 2557910 used a V100S PCIe 32 GB. The M5 Max CPU run used a
+different machine. Each ratio compares times within a single column pair.
+
+| Operation | Matrix | Rank | M5 full (μs) | M5 reduced (μs) | Ratio | V100S full (μs) | V100S reduced (μs) | Ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Weighted split | 8 × 16 | 8 | 7.75 | 4.33 | 1.79× | 266.34 | 68.14 | 3.91× |
+| Weighted split | 16 × 32 | 16 | 13.17 | 5.04 | 2.61× | 313.77 | 71.31 | 4.40× |
+| Weighted split | 32 × 64 | 32 | 44.54 | 8.50 | 5.24× | 439.80 | 75.51 | 5.82× |
+| Weighted split | 64 × 128 | 64 | 248.00 | 19.71 | 12.58× | 770.42 | 109.87 | 7.01× |
+| Weighted split | 128 × 256 | 128 | 1816.04 | 63.79 | 28.47× | 1576.17 | 172.12 | 9.16× |
+| SVD | 192 × 192 | 12 | 8014.17 | 4427.71 | 1.81× | 21090.36 | 6638.80 | 3.18× |
+| SVD | 256 × 256 | 16 | 18776.25 | 7709.88 | 2.44× | 24341.60 | 6371.73 | 3.82× |
+| SVD | 512 × 512 | 32 | 126761.00 | 36639.17 | 3.46× | 61279.74 | 9100.35 | 6.73× |
+| SVD | 1024 × 512 | 32 | 254526.96 | 67574.12 | 3.77× | 79791.58 | 9914.71 | 8.05× |
+| SVD | 256 × 768 | 24 | 50735.08 | 25222.29 | 2.01× | 29274.84 | 7862.53 | 3.72× |
+
+- **Weighted split.** Each gate side has a single diagonal environment.
+  The two columns compare a full QR with the identity isometry and the
+  same inverse weighting. Both reconstruct the site to relative error
+  below `1e-11`. Explicit `qr` still produces a triangular factor.
+- **SVD.** Both calls to `factorize_svd` retain the stated rank. One
+  computes the full spectrum and the other uses `randomized = true`.
+  The inputs are products of two Gaussian factors of the target rank
+  with additive Gaussian noise of scale 1/3. The leading singular values
+  are well separated from the noise. On these inputs the relative
+  Frobenius residuals agree within 0.1% of the full solver's residual.
+  Spectra with a slowly decaying tail can give larger differences.
+- Times are medians of 31 weighted splits or nine SVDs per path after
+  two warm-ups, alternating order. GPU measurements synchronize the
+  device before and after each call. Inputs are already on the device.
+  Construction of output tensors and SVD error estimation are timed.
+
+Run [reductions.jl](reductions.jl) from the package root in an instantiated
+benchmark environment.
+
+```sh
+OPENBLAS_NUM_THREADS=1 julia --project=benchmarks -t 4 benchmarks/reductions.jl cpu cpu.csv
+OPENBLAS_NUM_THREADS=1 julia --project=benchmarks/gpu -t 4 benchmarks/reductions.jl gpu gpu.csv
+```
+
 ## Factorizations
 
-[Current Xeon and V100S samples](results/popeye-compact-factorizations.csv) ·
-[Current Apple M5 Max samples](results/m5-max-compact-factorizations.csv)
+[Xeon and V100S samples](results/popeye-compact-factorizations.csv) ·
+[Apple M5 Max samples](results/m5-max-compact-factorizations.csv)
 
 Popeye job `2557583` ran LT commit `72b2528` on an Intel Xeon Platinum
 8268 and a Tesla V100S PCIe 32 GB. Both devices used Julia 1.12.7, four
@@ -87,7 +145,8 @@ OPENBLAS_NUM_THREADS=1 julia --project=benchmarks -t 4 benchmarks/compare_factor
 
 For CPU and GPU on the same machine, use `--project=benchmarks/gpu` and
 `both`. Run the numerical CUDA tests separately with
-`julia --project=benchmarks/gpu -t 4 test/factorizations.jl gpu`. These
+`julia --project=benchmarks/gpu -t 4 test/factorizations.jl gpu` and
+`julia --project=benchmarks/gpu -t 4 test/reductions.jl gpu`. These
 cover both precisions, real and complex inputs, rank deficiency, extreme
 QR scales, rectangular shapes, truncation and unequal charge blocks.
 
@@ -199,7 +258,7 @@ branches for a particular network, tensor rank or benchmark family.
 
 ### What was measured
 
-The [six-case table](../README.md#small-interleaved-contractions) covers
+The [six-case table](measurements.md#small-interleaved-contractions) covers
 the standard interleaved cases with at most 2²⁰ multiply-adds. The Xeon and
 V100S times come from the paired run at `963e89e` with four Julia threads
 and one OpenBLAS thread. The Apple runs used the same thread counts,
@@ -275,7 +334,7 @@ when both the old and new lengths occupy at most 2 MiB per vector.
 Larger size changes and Julia 1.10 use fresh storage. Repeated sizes
 still reuse the same vectors. This change only affects CPU packing.
 
-The [comparison table](../README.md#changing-shapes-and-index-orders)
+The [comparison table](measurements.md#changing-shapes-and-index-orders)
 uses this M5 Max run, the original GPU run and a later Xeon run. The
 [repeated Xeon sweep](results/popeye-patterns-reuse.csv) and the
 [shuffled Xeon sweep](results/popeye-patterns-reuse-shuffled.csv)
@@ -316,7 +375,7 @@ julia --project=benchmarks/gpu test/interleaved.jl gpu
 
 ## CPU charge blocks
 
-The [U(1) table](../README.md#u1-contractions-on-cpu) uses the same nine
+The [U(1) table](measurements.md#u1-contractions-on-cpu) uses the same nine
 grouped problems, inputs, numerical checks and rotating execution order
 as the full suite. The `--u1` option takes 60 timed samples per case and
 library. Each library goes first 20 times. Every input and output uses
@@ -346,7 +405,7 @@ LT and 6.95 µs for TensorKit. After the change the medians were 6.51
 and 7.60 µs. The new layout and fusion records use stable identities as
 cache keys, so repeated lookups can reuse the existing records.
 
-The main README gives the Xeon measurements. Here are the M5 Max
+The [Xeon measurements](measurements.md#u1-contractions-on-cpu) use the same cases. Here are the M5 Max
 medians in microseconds, with Julia thread counts in parentheses.
 
 | Contraction · size | Sectors | LT (1) | IT (1) | TK (1) | LT (4) | IT (4) | TK (4) | TK/LT (4) |
@@ -384,7 +443,7 @@ julia --startup-file=no benchmarks/report.jl u1-4t-1.csv
 
 ## Paired CPU and GPU run on Popeye (v0.1.1)
 
-[Comparison tables](../README.md#paired-cpu-and-gpu-measurements) ·
+[Comparison tables](measurements.md#paired-cpu-and-gpu-measurements) ·
 [Raw CPU and GPU samples](results/popeye-parallel.csv) ·
 [Before CPU parallelism](results/popeye-small.csv) ·
 [Before the small-product changes](results/popeye-0.1.1.csv) ·
@@ -462,7 +521,7 @@ implementation (`ba0069b`) and the new implementation in the same
 process on the Xeon above. Timings are medians of 16 complete calls
 per implementation with the usual cache lifetime. Allocations are
 for one additional call with a warm workspace, including the result.
-The [three-library suite](../README.md#paired-cpu-and-gpu-measurements) uses
+The [three-library suite](measurements.md#paired-cpu-and-gpu-measurements) uses
 a separate timing loop. [Focused results](results/interleaved.csv)
 
 | Interleaved case | Before (ms) | After (ms) | Time saved | Before (MiB) | After (MiB) |

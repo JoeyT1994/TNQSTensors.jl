@@ -101,7 +101,8 @@ end
 # Independent cuSOLVER QR calls on medium charge blocks leave room for
 # one another. Limit concurrent solver workspaces and leave larger or
 # extremely narrow splits on the caller's stream.
-function N.factor_blocks(f::typeof(N.matrix_qr_factors), matrices::Vector{M}) where {T <: BlasFloat, M <: CuArray{T, 2}}
+function N.factor_blocks(f::Union{typeof(N.matrix_qr_factors), typeof(TI.isometric_split)},
+        matrices::Vector{M}) where {T <: BlasFloat, M <: CuArray{T, 2}}
     workers = min(4, Threads.nthreads(), length(matrices))
     if workers < 2 || !all(A -> 64 <= min(size(A)...) && max(size(A)...) <= 512, matrices)
         return map(f, matrices)

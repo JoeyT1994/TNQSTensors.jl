@@ -355,7 +355,7 @@ end
 
 # Householder QR of every block, in stacks. The factors R are small and are factorised further, so
 # they are returned on the CPU, in double precision.
-function TI.batched_qr(t::Batch, lefts::AbstractVector; tags = "Link,qr")
+function TI.batched_qr(t::Batch, lefts::AbstractVector; tags = "Link,qr", reduce_only = false)
     T = eltype(t.data)
     W = promote_type(T, Float64)
     rows = [row_legs(t.legs[k], lefts[k]) for k in eachindex(t)]
@@ -364,7 +364,12 @@ function TI.batched_qr(t::Batch, lefts::AbstractVector; tags = "Link,qr")
         l = layout_in_blocks(t.layouts[k], t.legs[k])
         fusion(l, Int[findfirst(==(i), t.legs[k]) for i in Index[rows[k]; cols[k]]], length(rows[k]))
     end
-    stacks = collect(group_by_size([F.sizes[k] => (i, k) for (i, F) in enumerate(fusions) for k in eachindex(F.charges)]))
+    blocks = [F.sizes[k] => (i, k) for (i, F) in enumerate(fusions) for k in eachindex(F.charges)]
+    # Padding can turn a tall and a wide block into the same square shape.
+    # Split by the original dimensions before grouping by padded size.
+    wide(b) = first(b)[1] <= first(b)[2]
+    stacks = reduce_only ? vcat(collect(group_by_size(filter(!wide, blocks))),
+        collect(group_by_size(filter(wide, blocks)))) : collect(group_by_size(blocks))
     # the entries of each stack
     places = [Place[] for _ in fusions]
     n = 0
@@ -383,7 +388,16 @@ function TI.batched_qr(t::Batch, lefts::AbstractVector; tags = "Link,qr")
     for ((m, k), members) in stacks
         count = length(members)
         r = min(m, k)
-        Q, R = TI.batched_thin_qr!(reshape(view(data, (o + 1):(o + m * k * count)), m, k, count))
+        A = reshape(view(data, (o + 1):(o + m * k * count)), m, k, count)
+        i0, x0 = first(members)
+        a0, b0 = fusions[i0].sizes[x0]
+        if reduce_only && a0 <= b0
+            Q = fill!(similar(A, m, m, count), zero(T))
+            reshape(Q, m * m, count)[1:(m + 1):end, :] .= one(T)
+            R = TI.to_cpu(A)
+        else
+            Q, R = TI.batched_thin_qr!(A)
+        end
         for (j, (i, x)) in enumerate(members)
             a, b = fusions[i].sizes[x]
             Rs[i][x] = R[1:min(a, b), 1:b, j]
