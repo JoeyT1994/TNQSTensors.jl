@@ -13,28 +13,59 @@ struct Tensor
     legs::Vector{Index}
     layout::Union{Nothing, Layout}
     function Tensor(data::AbstractVector, legs::Vector{Index}, l::Union{Nothing, Layout} = layout(legs))
-        length(data) == entry_count(l, legs) ||
-            throw(DimensionMismatch("Got $(length(data)) entries for indices of dimensions $(TI.dim.(legs))."))
-        allunique(legs) || throw(ArgumentError("Repeated index in $legs."))
+        on_data(length, data)::Int == entry_count(l, legs) || wrong_length(data, legs)
+        distinct(legs) || throw(ArgumentError("Repeated index in $legs."))
         return new(data, legs, l)
     end
 end
 entry_count(::Nothing, legs) = TI.dim(legs)
+@noinline wrong_length(data, legs) =
+    throw(DimensionMismatch("Got $(length(data)) entries for indices of dimensions $(TI.dim.(legs))."))
+# Tensors have few legs, so comparing all pairs is cheaper than hashing them.
+function distinct(legs::Vector{Index})
+    @inbounds for j in 2:length(legs), i in 1:(j - 1)
+        legs[i] == legs[j] && return false
+    end
+    return true
+end
 entry_count(l::Layout, legs) = l.length
+
+# Call `f(data)` with the type of the usual CPU arrays known to the compiler. The field `data` has an
+# abstract type, and for the many small tensors of a network looking up a method costs more than the
+# arithmetic. Any other storage takes the last line, an ordinary dynamic call.
+@inline function on_data(f::F, data::AbstractVector) where {F}
+    data isa Vector{ComplexF64} && return f(data)
+    data isa Vector{Float64} && return f(data)
+    data isa Vector{ComplexF32} && return f(data)
+    data isa Vector{Float32} && return f(data)
+    return f(data)
+end
+# The same for two arrays, which nearly always have the same type.
+# (Written out because a closure over `b` would have a type only known at run time.)
+@inline function on_data(f::F, a::AbstractVector, b::AbstractVector) where {F}
+    a isa Vector{ComplexF64} && return same_type(f, a, b)
+    a isa Vector{Float64} && return same_type(f, a, b)
+    a isa Vector{ComplexF32} && return same_type(f, a, b)
+    a isa Vector{Float32} && return same_type(f, a, b)
+    return mixed_types(f, a, b)
+end
+@inline same_type(f::F, x::V, y) where {F, V} = y isa V ? f(x, y::V) : mixed_types(f, x, y)
+@noinline mixed_types(f::F, x, y) where {F} = f(x, y)
 
 const TensorOrIndex = Union{Tensor, IndexLike}
 
 leg_vector(is::Vector{Index}) = is
-leg_vector(is) = collect(Index, is)
+leg_vector(is) = collect(Index, is)::Vector{Index}
 leg_dims(is) = Int[i.dim for i in is]
 # The same entries on legs with the same spaces, or in the storage `data`.
 same_data(t::Tensor, legs) = Tensor(t.data, legs, t.layout)
 with_data(t::Tensor, data) = Tensor(data, t.legs, t.layout)
 
-Base.eltype(t::Tensor) = eltype(t.data)
+Base.eltype(t::Tensor) = on_data(eltype, t.data)::Type
 Base.ndims(t::Tensor) = length(t.legs)
 Base.size(t::Tensor) = Tuple(leg_dims(t.legs))
-Base.length(t::Tensor) = length(t.data)
+Base.size(t::Tensor, k::Integer) = k > ndims(t) ? 1 : t.legs[k].dim
+Base.length(t::Tensor) = on_data(length, t.data)::Int
 Base.sizeof(t::Tensor) = sizeof(t.data)
 Base.copy(t::Tensor) = Tensor(copy(t.data), copy(t.legs), t.layout)
 
@@ -45,20 +76,28 @@ end
 
 # Construction. `from_array` copies, `wrap_array` takes ownership of the array.
 function TI.from_array(A::AbstractArray, legs::IndexCollection)
-    data = eltype(A) <: Integer ? similar(A, float(eltype(A)), length(A)) : similar(A, length(A))
-    return tensor_of_entries(copyto!(data, A), leg_vector(legs))
+    # a flat vector or a matrix can list the entries, but not an array with the wrong shape
+    ndims(A) == length(legs) && any(k -> size(A, k) != legs[k].dim, eachindex(legs)) &&
+        throw(DimensionMismatch("Got an array of size $(size(A)) for indices of dimensions $(TI.dim.(legs))."))
+    T = float_type(eltype(A))
+    # Some array types only keep their type if no element type is given.
+    data = T == eltype(A) ? similar(A, length(A)) : similar(A, T, length(A))
+    return tensor_of_entries(copyto!(data, A), collect(Index, legs))
 end
+# Exact numbers become floating-point ones, on which every operation is defined.
+float_type(T::Type) = T <: Union{Integer, Rational, Complex{<:Union{Integer, Rational}}} ? float(T) : T
 # As a matrix: `TI.matrix(t, outs, ins)` returns it.
 TI.from_array(A::AbstractArray, outs::IndexCollection, ins::IndexCollection) =
     column_signs(TI.from_array(A, Index[outs..., TI.dag(ins)...]), length(outs))
 function TI.from_matrix(M::AbstractMatrix, outs, ins)
     legs = Index[outs..., TI.dag(collect(Index, ins))...]
+    M = in_type(float_type(eltype(M)), M)
     l = layout(legs)
     isnothing(l) && return Tensor(vec(copy(M)), legs, l)
     length(M) == TI.dim(legs) || throw(DimensionMismatch("Got $(length(M)) entries for indices of dimensions $(TI.dim.(legs))."))
     return column_signs(Tensor(to_a!(similar(M, l.length), vec(M), expansion(l)), legs, l), length(outs))
 end
-TI.wrap_array(A::AbstractArray, legs::IndexCollection) = tensor_of_entries(vec(A), leg_vector(legs))
+TI.wrap_array(A::AbstractArray, legs::IndexCollection) = tensor_of_entries(vec(A), collect(Index, legs))
 
 # `data` lists every entry. On graded legs those that break the symmetry have to be zero.
 function tensor_of_entries(data::AbstractVector, legs::Vector{Index})
@@ -146,17 +185,22 @@ function TI.map_diag(f::Function, t::Tensor)
         return permuted(d, t.legs)
     end
     r = isnothing(t.layout) ? diagonal_range(t) : last(stored_diagonal(t))
-    d = f.(t.data[r])
-    data = eltype(d) == eltype(t) ? copy(t.data) : convert.(promote_type(eltype(d), eltype(t)), t.data)
+    return with_data(t, on_data(x -> map_entries(f, x, r), t.data))
+end
+function map_entries(f::F, x, r) where {F}
+    d = f.(x[r])
+    data = eltype(d) == eltype(x) ? copy(x) : convert.(promote_type(eltype(d), eltype(x)), x)
     data[r] .= d
-    return with_data(t, data)
+    return data
 end
 
 function TI.diagonal(t::Tensor)
     ndims(t) == 2 || throw(ArgumentError("Expected a two-index tensor."))
     diagonal_signs(t) && return TI.diagonal(permuted(t, reverse(t.legs)))
-    d = similar(t.data, diagonal_length(t.legs))    # indexing can fall back to an `Array`
-    isnothing(t.layout) && return d .= view(t.data, diagonal_range(t))
+    r = diagonal_range(t)
+    # indexing can fall back to an `Array`
+    isnothing(t.layout) && return on_data(x -> similar(x, length(r)) .= view(x, r), t.data)
+    d = similar(t.data, length(r))
     kept, place = stored_diagonal(t)
     fill!(d, 0)
     d[kept] = t.data[place]
@@ -205,7 +249,7 @@ leg_places(t::Tensor, is) = Int[k for (k, i) in enumerate(t.legs) if i in legs_o
 # The parity of `is`
 TI.twist(t::Tensor, is) = isnothing(t.layout) ? t : with_signs(t, :twist, leg_places(t, is))
 TI.metric_dag(t::Tensor, is; inverse = false) =
-    (b = TI.dag(t); isnothing(t.layout) ? b : TI.twist(b, filter(i -> i in is && i.out == inverse, b.legs)))
+    (b = TI.dag(t); isnothing(t.layout) ? b : TI.twist(b, filter(i -> i in legs_of(is) && i.out == inverse, b.legs)))
 TI.outward(t::Tensor, is) = filter(i -> i in legs_of(is) && i.out && TI.isgraded(i), t.legs)
 TI.gram(t::Tensor) = isnothing(t.layout) ? t : TI.twist(t, TI.outward(t, TI.inds(t; plev = 0)))
 TI.is_fermionic(t::Tensor) = !isnothing(t.layout) && is_fermionic(t.layout.symmetry)
@@ -263,10 +307,13 @@ TI.scalartype(t::Tensor) = eltype(t)
 TI.datatype(t::Tensor) = typeof(t.data)
 function TI.scalar(t::Tensor)
     all(i -> i.dim == 1, t.legs) || throw(DimensionMismatch("Expected a single entry, got $t."))
-    return isempty(t.data) ? zero(eltype(t)) : only(TI.to_cpu(t.data))
+    return on_data(x -> isempty(x) ? zero(eltype(x)) : only(TI.to_cpu(x)), t.data)
 end
 Base.getindex(t::Tensor) = TI.scalar(t)
-Base.getindex(t::Tensor, k::Integer...) = TI.array(t)[k...]
+function Base.getindex(t::Tensor, k::Integer...)
+    isnothing(t.layout) && return reshape(t.data, size(t))[k...]
+    return TI.array(t)[k...]
+end
 
 Adapt.adapt_structure(to, t::Tensor) = with_data(t, adapt(to, t.data))
 Adapt.adapt_structure(::Type{T}, t::Tensor) where {T <: Number} =
@@ -274,27 +321,30 @@ Adapt.adapt_structure(::Type{T}, t::Tensor) where {T <: Number} =
 TI.to_cpu(t::Tensor, ::Type{T} = eltype(t)) where {T} = with_data(t, convert(Vector{T}, TI.to_cpu(t.data)))
 
 # Vector-space operations
-Base.:*(t::Tensor, x::Number) = with_data(t, t.data .* x)
+Base.:*(t::Tensor, x::Number) = with_data(t, on_data(d -> d .* x, t.data))
 Base.:*(x::Number, t::Tensor) = t * x
-Base.:/(t::Tensor, x::Number) = with_data(t, t.data ./ x)
-Base.:-(t::Tensor) = with_data(t, -t.data)
-Base.:+(a::Tensor, b::Tensor) = with_data(a, a.data .+ aligned_data(b, a.legs))
-Base.:-(a::Tensor, b::Tensor) = with_data(a, a.data .- aligned_data(b, a.legs))
-Base.conj(t::Tensor) = eltype(t) <: Real ? t : with_data(t, conj.(t.data))
+Base.:/(t::Tensor, x::Number) = with_data(t, on_data(d -> d ./ x, t.data))
+Base.:-(t::Tensor) = with_data(t, on_data(-, t.data))
+Base.:+(a::Tensor, b::Tensor) = with_data(a, on_data((x, y) -> x .+ y, a.data, aligned_data(b, a.legs)))
+Base.:-(a::Tensor, b::Tensor) = with_data(a, on_data((x, y) -> x .- y, a.data, aligned_data(b, a.legs)))
+Base.conj(t::Tensor) = eltype(t) <: Real ? t : with_data(t, on_data(d -> conj.(d), t.data))
 Base.real(t::Tensor) = with_data(t, real.(t.data))
 Base.imag(t::Tensor) = with_data(t, imag.(t.data))
-Base.iszero(t::Tensor) = iszero(t.data)
-Base.sum(t::Tensor) = sum(t.data)
-Base.:(==)(a::Tensor, b::Tensor) = issetequal(a.legs, b.legs) && a.data == aligned_data(b, a.legs)
+Base.iszero(t::Tensor) = on_data(iszero, t.data)::Bool
+Base.sum(t::Tensor) = on_data(sum, t.data)
+# Tensors on legs with other charges or arrows are different, as are those of different dimensions.
+Base.:(==)(a::Tensor, b::Tensor) =
+    ndims(a) == ndims(b) && all(i -> any(j -> i == j && TI.same_space(i, j), a.legs), b.legs) &&
+    on_data(==, a.data, permuted_data(b, a.legs))::Bool
 Base.hash(t::Tensor, h::UInt) = hash(Set(t.legs), h)
 # The trace of an operator, over every pair (i′, i) of its legs.
 function LinearAlgebra.tr(t::Tensor)
     cols = TI.inds(t; plev = 0)
     return LinearAlgebra.tr(TI.matrix(t, TI.prime(cols), cols))
 end
-LinearAlgebra.norm(t::Tensor) = LinearAlgebra.norm(t.data)
+LinearAlgebra.norm(t::Tensor) = on_data(LinearAlgebra.norm, t.data)
 LinearAlgebra.normalize(t::Tensor) = t / LinearAlgebra.norm(t)
-LinearAlgebra.dot(a::Tensor, b::Tensor) = LinearAlgebra.dot(a.data, aligned_data(b, a.legs))
+LinearAlgebra.dot(a::Tensor, b::Tensor) = on_data(LinearAlgebra.dot, a.data, aligned_data(b, a.legs))
 TI.inner(a::Tensor, b::Tensor) = LinearAlgebra.dot(a, b)
 
 function Base.isapprox(a::Tensor, b::Tensor; atol::Real = 0, rtol::Real = Base.rtoldefault(eltype(a), eltype(b), atol))

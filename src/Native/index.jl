@@ -18,16 +18,29 @@ Index(id::UInt64, plev::Int, dim::Int, tags::Vector{Symbol}) = Index(id, plev, d
 
 const NO_TAGS = Symbol[]
 parse_tags(ts::Vector{Symbol}) = ts
-parse_tags(s::AbstractString) = isempty(s) ? NO_TAGS : [Symbol(strip(t)) for t in split(s, ',')]
+parse_tags(t::Symbol) = [t]
+parse_tags(ts::Union{AbstractVector, Tuple}) = Symbol[t for s in ts for t in parse_tags(s)]
+parse_tags(s::AbstractString) = isempty(s) ? NO_TAGS : [Symbol(strip(t)) for t in split(s, ',') if !isempty(strip(t))]
 
-const ID_RNG = Random.RandomDevice()
+# Distinct ids from a counter that starts at a random place in every process, which `__init__` picks.
+# The bits are mixed by an invertible map (the output step of splitmix64), so two ids of a process never
+# agree and those of two processes are as unlikely to as random ones. The global RNG plays no part:
+# seeding it must not make indices that were distinct equal.
+const NEXT_ID = Threads.Atomic{UInt64}(0)
+function new_id()
+    z = Threads.atomic_add!(NEXT_ID, 0x9e3779b97f4a7c15)
+    z = (z ⊻ (z >> 30)) * 0xbf58476d1ce4e5b9
+    z = (z ⊻ (z >> 27)) * 0x94d049bb133111eb
+    z ⊻= z >> 31
+    return is_charge_id(z) ? new_id() : z
+end
 
 function Index(d::Integer; tags = NO_TAGS)
     d > 0 || throw(ArgumentError("Index dimension must be positive, got $d."))
-    return Index(rand(ID_RNG, UInt64), 0, Int(d), parse_tags(tags))
+    return Index(new_id(), 0, Int(d), parse_tags(tags))
 end
 Index(d::Integer, tags) = Index(d; tags)
-Index(s::Sectors; tags = NO_TAGS, out = true) = Index(rand(ID_RNG, UInt64), 0, sum(s.dims), parse_tags(tags), s, out)
+Index(s::Sectors; tags = NO_TAGS, out = true) = Index(new_id(), 0, sum(s.dims), parse_tags(tags), s, out)
 
 Base.:(==)(i::Index, j::Index) = i.id == j.id && i.plev == j.plev
 Base.hash(i::Index, h::UInt) = hash(i.plev, hash(i.id, h))
@@ -42,7 +55,7 @@ function Base.show(io::IO, i::Index)
         names = [string(from_charge(i.sectors.symmetry, c)) for c in i.sectors.charges]
         print(io, i.out ? "|out " : "|in ", join(("$c:$d" for (c, d) in zip(names, i.sectors.dims)), " "))
     end
-    return print(io, ")", "'"^i.plev)
+    return print(io, ")", i.plev < 0 ? "'^$(i.plev)" : "'"^i.plev)
 end
 
 with_plev(i::Index, plev) = is_charge_id(i.id) ? i : Index(i.id, plev, i.dim, i.tags, i.sectors, i.out)
@@ -63,7 +76,7 @@ TI.same_space(i::Index, j::Index) = i.dim == j.dim && i.sectors == j.sectors && 
 TI.dag(i::Index) = TI.isgraded(i) ? with_arrow(i, !i.out) : i
 TI.prime(i::Index, n::Integer = 1) = with_plev(i, i.plev + n)
 TI.noprime(i::Index) = with_plev(i, 0)
-TI.sim(i::Index; tags = i.tags) = Index(rand(ID_RNG, UInt64), 0, i.dim, parse_tags(tags), i.sectors, i.out)
+TI.sim(i::Index; tags = i.tags) = Index(new_id(), 0, i.dim, parse_tags(tags), i.sectors, i.out)
 TI.ungraded(i::Index) = Index(i.id, i.plev, i.dim, i.tags)
 function TI.charges(i::Index)
     s = sectors_of(i, U1)

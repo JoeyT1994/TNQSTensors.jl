@@ -99,6 +99,9 @@ function TI.fused_gauged_qr(ψ::Tensor, right, envs::Vector, cutoff; reduce_only
     setup = fused_setup(ψ, envs)
     isnothing(setup) && return nothing
     data, dims, legs, slots, covered = setup
+    if blas_vectors(data, slots)
+        return on_data(x -> gauged_qr_cpu(x, dims, legs, slots, covered, right, cutoff, reduce_only), data)
+    end
     data isa DenseVector{<:LinearAlgebra.BlasFloat} && !isempty(data) || return nothing
     # CUDA.jl dispatches the LAPACK calls below to cuSOLVER and rdiv! to cuBLAS.
     (data isa Vector || on_gpu(data)) || return nothing
@@ -106,6 +109,7 @@ function TI.fused_gauged_qr(ψ::Tensor, right, envs::Vector, cutoff; reduce_only
     issetequal(rest, right) || return nothing
     T = eltype(data)
     compatible(M) = promote_type(eltype(M), T) == T && on_gpu(M) == on_gpu(data)
+    slots = matrix_slots(slots)
     all(slot -> compatible(last(slot)), slots) || return nothing
 
     weights = [environment_roots(M, cutoff, T) for (_, M) in slots]
@@ -133,6 +137,32 @@ function TI.fused_gauged_qr(ψ::Tensor, right, envs::Vector, cutoff; reduce_only
     q = Index(size(R, 1), "Link,qr")
     return TI.wrap_array(Q, Index[legs[left]; q]), TI.wrap_array(R, Index[q; rest])
 end
+
+# On the CPU, legs that are neither weighted nor in `right` (such as the ancilla of a thermal state) can
+# stay on Q too.
+function gauged_qr_cpu(a::Vector{T}, dims, legs, slots, covered, right, cutoff, reduce_only) where {T}
+    all(in(legs), right) || return nothing
+    left, rest = Int[s.leg for s in slots], Int[]
+    weights = Root{T}[]
+    for s in slots
+        w = environment_root(T, s, cutoff)
+        isnothing(w) && return nothing
+        push!(weights, w)
+    end
+    for k in eachindex(legs)
+        if legs[k] in right
+            covered[k] && return nothing
+            push!(rest, k)
+        elseif !covered[k]
+            push!(left, k)
+            push!(weights, no_environment(T, dims[k]))
+        end
+    end
+    Q, R, k = gauged_qr(a, dims, left, rest, weights, reduce_only)
+    q = Index(k, QR_TAGS)
+    return Tensor(Q, push!(legs[left], q), nothing), Tensor(R, pushfirst!(legs[rest], q), nothing)
+end
+const QR_TAGS = [:Link, :qr]
 
 function weighted_qr(data::DenseVector{T}, dims, order, weights, (a, b), reduce_only) where {T}
     n = length(data)

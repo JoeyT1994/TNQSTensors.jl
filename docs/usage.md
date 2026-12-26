@@ -34,7 +34,8 @@ C = A * B
 @assert scalar(dag(A) * A) == 91
 ```
 
-`from_array` copies entries in the supplied index order. Use `array(C, k, i)`
+`from_array` copies entries in the supplied index order, and an array with one
+axis per index must have matching dimensions. Use `array(C, k, i)`
 to read the result in a different order. Use `sim(i)` to create a fresh
 index with the same space or `prime(i)` to distinguish two copies of a leg.
 

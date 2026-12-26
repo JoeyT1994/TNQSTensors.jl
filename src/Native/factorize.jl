@@ -233,8 +233,19 @@ function TI.factorize_svd(t::Tensor, left; ortho = "left", tags = "Link,fact",
         split_svd(t, left, ortho, tags, rank, matrix_svd; randomized, maxdim, cutoff, rng)
     end
 end
-function split_svd(t::Tensor, left, ortho, tags, rank, matrix_svd; kwargs...)
-    F = block_svd(t, left, rank, matrix_svd; measure_error = true, kwargs...)
+function split_svd(t::Tensor, left, ortho, tags, rank, matrix_svd; randomized = false, maxdim = nothing, kwargs...)
+    if isnothing(t.layout) && matrix_svd === robust_svd && is_blas_vector(t.data)
+        rows = row_legs(t, left)
+        cols = TI.uniqueinds(t, rows)
+        if !(randomized && TI.sketch_eligible(TI.dim(rows), TI.dim(cols), maxdim))
+            x = permuted_data(t, Index[rows; cols])
+            L, R, S, k, err = on_data(x -> svd_factors(reshape(x, TI.dim(rows), :), ortho, rank), x)
+            l = Index(k; tags = something(tags, "Link,fact"))
+            r = TI.sim(l)
+            return Tensor(L, push!(rows, l), nothing), Tensor(R, pushfirst!(cols, l), nothing), Tensor(S, Index[l, r], nothing), err
+        end
+    end
+    F = block_svd(t, left, rank, matrix_svd; measure_error = true, randomized, maxdim, kwargs...)
     l = bond(F; tags = something(tags, "Link,fact"))
     weight(s) = ortho == "none" ? sqrt.(s) : s
     L = ortho == "left" ? F.U : similar_blocks(F.U, [U .* transpose(weight(s)) for (U, s) in zip(F.U.matrices, F.s)])

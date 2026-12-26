@@ -8,4 +8,5 @@ using Test
     include("reductions.jl")
     include("interleaved.jl")
     include("test_batched.jl")
+    include("cpu_kernels.jl")
 end

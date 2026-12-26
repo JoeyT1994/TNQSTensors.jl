@@ -1,7 +1,8 @@
 # Fused double-layer BP kernels on dense data. Each incoming message is absorbed along its bond into
 # a pair of reused buffers, and conj(ψ) is folded into the closing GEMM, so the peak is ψ plus two
-# buffers of ψ's size. On the CPU ψ's data is viewed as (pre, D, post) and middle bonds are absorbed
-# slice by slice, with no permutations. On other devices (GPUs) the many small GEMMs are slow, so the
+# buffers of ψ's size. Plain CPU vectors take the kernels of Native/cpu_kernels.jl. Other element types
+# on the CPU take those below, which view ψ's data as (pre, D, post) and absorb middle bonds slice by
+# slice, with no permutations. On other devices (GPUs) the many small GEMMs are slow, so the
 # bond is instead permuted to the front and absorbed by one GEMM (the "rotated" chain). Structures
 # not recognised return `nothing`. Data is passed flat, with its dimensions alongside, so the kernels
 # compile once per element type rather than once per element type and tensor rank.
@@ -10,14 +11,27 @@
 function fused_data(ψ::Tensor)
     TI.isgraded(ψ) && return nothing
     a = flat_data(ψ)
-    a isa StridedVector || return nothing
+    is_blas_vector(a) || a isa StridedVector || return nothing
     return a, flat_dims(ψ)
 end
 
 # The sizes (pre, D, post) of the legs before, at and after position k.
 @views split_dims(dims, k) = (prod(dims[1:(k - 1)]; init = 1), dims[k], prod(dims[(k + 1):end]; init = 1))
 
-# A message (b, b′) or site operator (s′, s) acts on a single leg of ψ.
+# A message (b, b′) or site operator (s′, s) on leg `leg` of ψ, as the matrix M[b, b′] = data[b, b′], or
+# data[b′, b] if `flipped`. BP usually returns (b′, b), so asking for (b, b′) would copy the matrix each
+# time the message is used.
+struct Slot
+    leg::Int
+    flipped::Bool
+    dim::Int
+    data::AbstractVector
+end
+function slot_matrix(s::Slot)
+    M = reshape(s.data, s.dim, s.dim)
+    return s.flipped ? transpose(M) : M
+end
+
 function fused_message_slot(m::Tensor, ψinds::Vector{<:Index})
     (ndims(m) == 2 && !TI.isgraded(m)) || return nothing
     i, j = TI.inds(m)
@@ -26,11 +40,10 @@ function fused_message_slot(m::Tensor, ψinds::Vector{<:Index})
     (TI.plev(b) == 0 && bp == TI.prime(b)) || return nothing
     k = findfirst(==(b), ψinds)
     k === nothing && return nothing
-    # Read the stored order directly. BP usually returns (b′, b), so asking
-    # for (b, b′) would copy the matrix each time the message is used.
-    M = stored_matrix(m)
-    M isa StridedArray || return nothing
-    return k, reversed ? transpose(M) : M
+    data = flat_data(m)
+    b.dim == bp.dim == ψinds[k].dim || return nothing
+    is_blas_vector(data) || data isa StridedVector || return nothing
+    return Slot(k, reversed, b.dim, data)
 end
 
 # Two buffers for the chain intermediates, pooled in the kernel workspace if one is open (see
@@ -67,6 +80,8 @@ function absorb_dim!(out::AbstractVector, cur::AbstractVector, M::AbstractMatrix
     end
     return out
 end
+
+matrix_slots(slots) = Tuple{Int, AbstractMatrix}[(s.leg, slot_matrix(s)) for s in slots]
 
 function chain_eltype(a, slots)
     T = eltype(a)
@@ -160,17 +175,17 @@ function close_bond!(R::AbstractMatrix, Ψ3::AbstractArray{<:Any, 3}, T3::Abstra
     return R
 end
 
-# The (k, M) slots of `incoming` on ψ's legs and the covered positions; nothing when a message is
+# The slots of `incoming` on ψ's legs and the covered positions; nothing when a message is
 # not a doubled one or two messages share a bond.
 function fused_slots(ψinds::Vector{<:Index}, incoming::Vector)
-    slots = Vector{Tuple{Int, AbstractMatrix}}(undef, length(incoming))
+    slots = Vector{Slot}(undef, length(incoming))
     covered = fill(false, length(ψinds))
     for (j, m) in enumerate(incoming)
         m isa Tensor || return nothing
         sl = fused_message_slot(m, ψinds)
         sl === nothing && return nothing
-        covered[sl[1]] && return nothing
-        covered[sl[1]] = true
+        covered[sl.leg] && return nothing
+        covered[sl.leg] = true
         slots[j] = sl
     end
     return slots, covered
@@ -199,7 +214,13 @@ function TI.fused_norm_message(ψ::Tensor, sinds, incoming::Vector)
         kout = k
     end
     isnothing(kout) && return nothing
+    bout = ψinds[kout]
+    if blas_vectors(a, slots)
+        R = in_product_type(x -> norm_message(x, dims, slots, kout), a, slots)
+        return Tensor(R, Index[TI.prime(bout), bout], nothing)
+    end
     D = dims[kout]
+    slots = matrix_slots(slots)
     if a isa Array
         Tm, Ψ = fused_chain(a, dims, slots), a
         pre, _, post = split_dims(dims, kout)
@@ -208,7 +229,6 @@ function TI.fused_norm_message(ψ::Tensor, sinds, incoming::Vector)
         pre, post = length(a) ÷ D, 1
     end
     R = close_bond!(similar(a, eltype(Tm), D, D), reshape(Ψ, pre, D, post), reshape(Tm, pre, D, post))
-    bout = ψinds[kout]
     return TI.wrap_array(R, Index[TI.prime(bout), bout])
 end
 
@@ -220,12 +240,14 @@ function TI.fused_norm_scalar(ψ::Tensor, sinds, incoming::Vector, ops::Vector)
     for o in ops
         slot = o isa Tensor ? fused_message_slot(o, ψinds) : nothing
         isnothing(slot) && return nothing
-        k, _ = slot
+        k = slot.leg
         (ψinds[k] in sinds && !covered[k]) || return nothing
         covered[k] = true
         push!(slots, slot)
     end
     all(k -> covered[k] || ψinds[k] in sinds, eachindex(ψinds)) || return nothing
+    blas_vectors(a, slots) && return in_product_type(x -> norm_scalar(x, dims, slots), a, slots)
+    slots = matrix_slots(slots)
     Tm, Ψ = a isa Array ? (fused_chain(a, dims, slots), a) : rotated_chain(a, dims, slots, nothing)
     return LinearAlgebra.dot(Ψ, Tm)   # Σ conj(ψ) T
 end

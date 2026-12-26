@@ -28,18 +28,19 @@ permute(src::Vector, dims, p) = permute!(similar(src), src, dims, p)
 
 # Give each worker at least 2 MiB of output to amortize task scheduling.
 const RUN_CHUNK_BYTES = 2 * 1024^2
-function run_workers(dst)
-    return min(Threads.nthreads(), sizeof(dst) ÷ RUN_CHUNK_BYTES)
+function run_workers(src)
+    return min(Threads.nthreads(), sizeof(src) ÷ RUN_CHUNK_BYTES)
 end
 
 # On the CPU, with the rank a run-time value: legs that stay adjacent are fused, and the loop runs
-# over blocks spanned by the leading output leg and the leg with unit stride in the input.
+# over blocks spanned by the leading output leg and the leg with unit stride in the input. `dst` can be a
+# longer buffer.
 function permute!(dst::Vector{T}, src::Vector{T}, dims::Vector{Int}, p::Vector{Int}) where {T}
-    length(dst) == length(src) == prod(dims; init = 1) || throw(DimensionMismatch("Wrong number of entries."))
+    length(dst) >= length(src) == prod(dims; init = 1) || throw(DimensionMismatch("Wrong number of entries."))
     swap = adjacent_swap(dims, p)
     # Stream long runs and large copies. A swap with no leading run
     # still needs the tiled transpose or short-stride kernel.
-    if !isnothing(swap) && first(swap) < 32 && (first(swap) == 1 || run_workers(dst) < 2)
+    if !isnothing(swap) && first(swap) < 32 && (first(swap) == 1 || run_workers(src) < 2)
         return swap_groups!(dst, src, swap...)
     end
     strides = cumprod([1; dims])
@@ -53,7 +54,7 @@ function permute!(dst::Vector{T}, src::Vector{T}, dims::Vector{Int}, p::Vector{I
             push!(ss, strides[i])
         end
     end
-    length(ds) <= 1 && return copyto!(dst, src)
+    length(ds) <= 1 && return copyto!(dst, 1, src, 1, length(src))
     # the output leg that is contiguous in the input, brought next to the leading one
     outs = cumprod([1; ds])
     u = something(findfirst(==(1), ss), 1)
@@ -110,8 +111,8 @@ end
 
 # The leading output leg is contiguous in the input too: copy runs.
 function permute_runs!(dst, src, ds, ss)
-    runs = length(dst) ÷ ds[1]
-    parts = min(run_workers(dst), runs)
+    runs = length(src) ÷ ds[1]
+    parts = min(run_workers(src), runs)
     if parts < 2
         copy_runs!(dst, src, ds, ss, 0, runs)
     else
@@ -374,7 +375,7 @@ function grouped_blocks(a, b, la::Layout, lb::Layout, q)
     legs = Vector{Index}(undef, m + length(b.legs) - q)
     copyto!(legs, 1, a.legs, 1, m)
     copyto!(legs, m + 1, b.legs, q + 1, length(b.legs) - q)
-    plans = plan!(GROUPED_BLOCKS, (la, lb, q)) do
+    plans = plan!(GROUPED_BLOCKS, (la, lb, q), MAX_LAYOUTS) do
         check_arrows(a.legs, la, m+1:m+q, b.legs, lb, 1:q)
         block_fusions(la, collect(eachindex(a.legs)), lb, collect(eachindex(b.legs)), legs, m, q)
     end
@@ -406,7 +407,7 @@ function contract_fused(a::AbstractVector, b::AbstractVector, legs, lc, A, B, C,
     # Only the result leaves this function, so the matrices can live in pooled buffers.
     x = as_matrices(in_type(T, a), A, n -> pooled(a, T, n, 1))
     y = as_matrices(in_type(T, b), B, n -> pooled(a, T, n, 2))
-    out = similar(a, T, lc.length)
+    out = result_vector(a, T, lc.length)
     if C.copies.identity
         multiply!(out, C, x, A, y, B)
     else
@@ -415,9 +416,10 @@ function contract_fused(a::AbstractVector, b::AbstractVector, legs, lc, A, B, C,
     return Tensor(out, legs, any(TI.isgraded, legs) ? lc : nothing)
 end
 
-# A buffer of at least `n` entries, kept in the kernel workspace if one is open.
+# A buffer of at least `n` entries, kept in the kernel workspace if one is open and on the CPU in that of
+# the task otherwise, which a GC can free.
 function pooled(ref::AbstractVector, ::Type{T}, n, slot) where {T}
-    pool = TI.kernel_workspace()
+    pool = ref isa Vector ? TI.reusable_workspace() : TI.kernel_workspace()
     isnothing(pool) && return similar(ref, T, n)
     key = (:blocks, slot, TI.device_key(ref), T)
     buffer = get(pool, key, nothing)
@@ -587,13 +589,13 @@ function block_product!(c::Vector{T}, co, a::Vector{T}, ao, b::Vector{T}, bo, m,
     return
 end
 
-in_type(::Type{T}, A::AbstractVector{T}) where {T} = A
-in_type(::Type{T}, A::AbstractVector) where {T} = convert.(T, A)
+in_type(::Type{T}, A::AbstractArray{T}) where {T} = A
+in_type(::Type{T}, A::AbstractArray) where {T} = convert.(T, A)
 
 # The product of an m×n and an n×k matrix, each stored transposed if its contracted side comes first
 # (for the left operand) or last (for the right).
 function multiply(A::AbstractVector{T}, a_first::Bool, B::AbstractVector{T}, b_first::Bool, m, n, k) where {T}
-    data = similar(A, T, m * k)
+    data = result_vector(A, T, m * k)
     C = reshape(data, m, k)
     MA = a_first ? reshape(A, n, m) : reshape(A, m, n)
     MB = b_first ? reshape(B, n, k) : reshape(B, k, n)
@@ -635,10 +637,70 @@ end
 # Contract a list, in the order of `sequence` (nested positions) or else from left to right.
 function TI.contract(ts::AbstractVector; sequence = nothing, product = *)
     isempty(ts) && throw(ArgumentError("Nothing to contract."))
-    return isnothing(sequence) ? reduce(product, ts) : contract_nested(product, ts, sequence)
+    isnothing(sequence) && return first(contract_nested(product, ts, eachindex(ts)))
+    seen = falses(length(ts))
+    mark_leaves!(seen, sequence) && all(seen) ||
+        throw(ArgumentError("The sequence $sequence does not contain each of the $(length(ts)) tensors once."))
+    return first(contract_nested(product, ts, sequence))
 end
-contract_nested(product, ts, k::Integer) = ts[k]
-contract_nested(product, ts, seq) = mapreduce(s -> contract_nested(product, ts, s), product, seq)
+mark_leaves!(seen, k::Integer) = checkbounds(Bool, seen, k) && !seen[k] && (seen[k] = true)
+mark_leaves!(seen, seq) = !isempty(seq) && all(s -> mark_leaves!(seen, s), seq)
+
+# The contraction of `seq`, and whether its storage was made here, so that nothing else refers to it.
+# Such an intermediate result is used once. Its storage then serves the next one of the same size.
+contract_nested(product, ts, k::Integer) = (ts[k], false)
+function contract_nested(product, ts, seq)
+    acc, own_acc = contract_nested(product, ts, first(seq))
+    for s in Iterators.drop(seq, 1)
+        x, own_x = contract_nested(product, ts, s)
+        result = product(acc, x)
+        apart = !shares_storage(result, acc) && !shares_storage(result, x)
+        if apart
+            own_acc && recycle!(acc)
+            own_x && x !== acc && recycle!(x)
+        end
+        acc, own_acc = result, apart
+    end
+    return acc, own_acc
+end
+shares_storage(a::Tensor, b::Tensor) = is_blas_vector(a.data) && is_blas_vector(b.data) && pointer(a.data) == pointer(b.data)
+shares_storage(a, b) = true
+
+# Vectors to be used again, in the kernel workspace of the task. Small ones are cheaper to allocate, and
+# there is a limit on how much memory may wait here.
+struct FreeVectors{T}
+    vectors::Vector{Vector{T}}
+end
+const RECYCLED_BYTES = (4096, 2^27)     # the smallest and the largest vector
+const RECYCLED_COUNT = 64
+const RECYCLED_TOTAL = 2^28
+is_recycled(n, ::Type{T}) where {T} = first(RECYCLED_BYTES) <= n * sizeof(T) <= last(RECYCLED_BYTES)
+
+recycle!(t::Tensor) = (is_blas_vector(t.data) && on_data(recycle!, t.data); nothing)
+recycle!(x) = nothing
+function recycle!(x::Vector{T}) where {T}
+    is_recycled(length(x), T) || return
+    pool = TI.reusable_workspace()
+    free = get!(() -> FreeVectors{T}([]), pool, FreeVectors{T})::FreeVectors{T}
+    push!(free.vectors, x)
+    while length(free.vectors) > RECYCLED_COUNT || sum(sizeof, free.vectors) > RECYCLED_TOTAL
+        popfirst!(free.vectors)
+    end
+    return
+end
+
+# A vector of n entries for a result, with arbitrary contents
+result_vector(ref::AbstractVector, ::Type{T}, n) where {T} = similar(ref, T, n)
+function result_vector(ref::Vector, ::Type{T}, n) where {T <: LinearAlgebra.BlasFloat}
+    if is_recycled(n, T)
+        free = get(TI.reusable_workspace(), FreeVectors{T}, nothing)
+        if free isa FreeVectors{T}
+            k = findlast(x -> length(x) == n, free.vectors)
+            isnothing(k) || return popat!(free.vectors, k)
+        end
+    end
+    return Vector{T}(undef, n)
+end
 
 # Apply an operator with legs (s′, s): contract its input legs s and relabel its outputs. On another
 # operator, the input legs meet the outputs s′ of `t`.

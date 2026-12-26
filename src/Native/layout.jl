@@ -220,11 +220,11 @@ function block_strides!(strides, l::Layout, b)
 end
 
 # Forget a layout's plans before there are too many: a new network needs new ones.
-function plan!(f, plans::Dict, key)
+function plan!(f, plans::Dict, key, max_plans = MAX_PLANS)
     return @lock LAYOUT_LOCK begin
         plan = get(plans, key, nothing)
         isnothing(plan) || return plan
-        length(plans) >= MAX_PLANS && empty!(plans)
+        length(plans) >= max_plans && empty!(plans)
         plans[key] = f()
     end
 end

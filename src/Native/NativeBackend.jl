@@ -21,13 +21,15 @@ include("batch.jl")
 # What the fused kernels need to see of a tensor: its flat data and dimensions.
 flat_data(t::Tensor) = t.data
 flat_dims(t::Tensor) = leg_dims(t.legs)
-stored_matrix(t::Tensor) = reshape(t.data, t.legs[1].dim, t.legs[2].dim)
 on_gpu(x) = TI.batched_device(x)
 on_gpu(x::LinearAlgebra.AdjOrTrans) = on_gpu(parent(x))
 # On an RTX 3070, LAPACK including transfers was faster at 64 and cuSOLVER at 128.
 const DEVICE_EIGEN_MINDIM = 128
 
 include("../fused_kernels.jl")
+include("cpu_kernels.jl")
 include("../gauged_qr.jl")
+
+__init__() = (NEXT_ID[] = rand(Random.RandomDevice(), UInt64); nothing)
 
 end
