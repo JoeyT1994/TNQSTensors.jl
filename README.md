@@ -1,8 +1,12 @@
 # LabelledTensors.jl
 
-LabelledTensors is a Julia package for working with tensors whose axes
-carry labels. Multiplication sums over shared labels and leaves the other
-axes in the result.
+LabelledTensors is designed as an optional tensor backend of
+[TensorNetworkQuantumSimulator.jl](https://github.com/JoeyT1994/TensorNetworkQuantumSimulator.jl),
+supporting U(1) and fermionic symmetries and optimized for pure speed and
+stability.
+
+The axes of a tensor carry labels. Multiplication sums over shared labels
+and leaves the other axes in the result.
 
 ```julia
 using LabelledTensors
