@@ -268,8 +268,9 @@ function gauged_qr(a::Vector{T}, dims, left, right, weights::Vector{Root{T}}, re
         # With a single weight the unweighted identity is just its conjugated pseudo-inverse. The site
         # contracts by transpose.
         w = only(weights)
-        M = reshape(is_identity(order) ? a : permute!(Vector{T}(undef, n), a, dims, order), rows, cols)
-        isempty(w.forward) && return vec(Matrix{T}(I, rows, rows)), M === a ? copy(a) : vec(M), rows
+        flat = is_identity(order) ? copy(a) : permute!(Vector{T}(undef, n), a, dims, order)
+        isempty(w.forward) && return vec(Matrix{T}(I, rows, rows)), flat, rows
+        M = reshape(flat, rows, cols)
         R = Matrix{T}(undef, rows, cols)
         w.diagonal && return vec(diagonal_matrix(w.inverse)), vec(R .= w.forward .* M), rows
         LinearAlgebra.BLAS.gemm!('T', 'N', one(T), reshape(w.forward, rows, rows), M, zero(T), R)
