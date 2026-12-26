@@ -2,9 +2,9 @@
 using LinearAlgebra
 using Random
 using Test
-import LabelledTensors as LT
-using LabelledTensors: TensorInterface as TI
-using LabelledTensors.TensorInterface: batched_mul, batched_qr!, batched_thin_qr!
+import TNQSTensors as LT
+using TNQSTensors: TensorInterface as TI
+using TNQSTensors.TensorInterface: batched_mul, batched_qr!, batched_thin_qr!
 
 @testset "Batched kernels" begin
     Random.seed!(1)

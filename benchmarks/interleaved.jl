@@ -7,14 +7,10 @@ include("run.jl")
 
 module Previous
 using ..Main: baseline
-# The pre-packing revision predates the package rename.
-if isfile(joinpath(baseline, "src", "LabelledTensors.jl"))
-    include(joinpath(baseline, "src", "LabelledTensors.jl"))
-    const Library = LabelledTensors
-else
-    include(joinpath(baseline, "src", "FastSimpleTensors.jl"))
-    const Library = FastSimpleTensors
-end
+# Earlier revisions have the names the package had then.
+const library = only(n for n in (:TNQSTensors, :LabelledTensors, :FastSimpleTensors) if isfile(joinpath(baseline, "src", "$n.jl")))
+include(joinpath(baseline, "src", "$library.jl"))
+const Library = getfield(@__MODULE__, library)
 end
 const Old = Previous.Library
 

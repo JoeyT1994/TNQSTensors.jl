@@ -4,7 +4,7 @@
 
 ## Factorization benchmarks
 
-LabelledTensors (LT), ITensors (IT) and TensorKit (TK) each factorized
+TNQSTensors (LT), ITensors (IT) and TensorKit (TK) each factorized
 the same eight `ComplexF64` inputs using their own APIs. LT had the lowest
 median QR time on all eight inputs on the Xeon, M5 Max and V100S.
 On the V100S, TensorKit took 2.43× as long for 32 × 32 QR and 1.50× as
@@ -248,7 +248,7 @@ sizes can change the balance of work between threads.
 
 ### Paired CPU and GPU measurements
 
-We timed 37 pairwise contractions in **LabelledTensors** (LT),
+We timed 37 pairwise contractions in **TNQSTensors** (LT),
 **ITensors** (IT) and **TensorKit** (TK) using identical `ComplexF64`
 inputs. Both runs used the same Popeye node with an Intel Xeon Platinum
 8268 (four Julia threads, one OpenBLAS thread) and an NVIDIA Tesla V100S

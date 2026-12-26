@@ -1,8 +1,8 @@
 # The fused kernels, factorizations and storage reuse on the CPU against plain contractions.
 module CPUKernelTests
 using LinearAlgebra, Random, Test
-using LabelledTensors
-using LabelledTensors: TensorInterface as TI, NativeBackend as NB
+using TNQSTensors
+using TNQSTensors: TensorInterface as TI, NativeBackend as NB
 
 const TYPES = (Float32, Float64, ComplexF32, ComplexF64)
 tolerance(T) = 200 * sqrt(eps(real(T)))

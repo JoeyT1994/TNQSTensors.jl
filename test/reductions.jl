@@ -2,8 +2,8 @@
 module ReductionTests
 using LinearAlgebra, Random, Test
 using Adapt: adapt
-import LabelledTensors as LT
-using LabelledTensors: TensorInterface as TI
+import TNQSTensors as LT
+using TNQSTensors: TensorInterface as TI
 
 const gpu = abspath(PROGRAM_FILE) == (@__FILE__) && ARGS == ["gpu"]
 if gpu

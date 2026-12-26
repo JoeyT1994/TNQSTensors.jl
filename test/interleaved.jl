@@ -2,8 +2,8 @@
 module InterleavedTests
 using LinearAlgebra, Random, Test
 using Adapt: adapt
-import LabelledTensors as LT
-using LabelledTensors: NativeBackend as N, TensorInterface as TI
+import TNQSTensors as LT
+using TNQSTensors: NativeBackend as N, TensorInterface as TI
 
 const gpu = abspath(PROGRAM_FILE) == (@__FILE__) && ARGS == ["gpu"]
 if gpu

@@ -1,6 +1,6 @@
-# LabelledTensors.jl
+# TNQSTensors.jl
 
-LabelledTensors is designed as the default tensor backend of
+TNQSTensors is designed as the default tensor backend of
 [TensorNetworkQuantumSimulator.jl](https://github.com/JoeyT1994/TensorNetworkQuantumSimulator.jl),
 supporting U(1) and fermionic symmetries and optimized for pure speed and
 stability.
@@ -9,7 +9,7 @@ The axes of a tensor carry labels. Multiplication sums over shared labels
 and leaves the other axes in the result.
 
 ```julia
-using LabelledTensors
+using TNQSTensors
 
 i, j, k = Index(2), Index(3), Index(2)
 A = from_array([1.0 2 3; 4 5 6], (i, j))

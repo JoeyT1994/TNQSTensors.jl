@@ -2,19 +2,19 @@ using Test
 if "first" in ARGS
     import ITensors as IT
 end
-import LabelledTensors as LT
-using LabelledTensors: TensorInterface as TI
+import TNQSTensors as LT
+using TNQSTensors: TensorInterface as TI
 s = LT.Index(2; tags = "S=1/2")
 link = LT.Index(3)
 a = LT.random_tensor(ComplexF64, [s, link])
 b = LT.random_tensor(ComplexF64, [link, LT.Index(2)])
 if !("first" in ARGS)
     @test !isdefined(Main, :IT)
-    @test isnothing(Base.get_extension(LT, :LabelledTensorsITensorsExt))
+    @test isnothing(Base.get_extension(LT, :TNQSTensorsITensorsExt))
     import ITensors as IT
 end
 @testset "Converting dense tensors" begin
-    @test !isnothing(Base.get_extension(LT, :LabelledTensorsITensorsExt))
+    @test !isnothing(Base.get_extension(LT, :TNQSTensorsITensorsExt))
     A, B = IT.ITensor(a), IT.ITensor(b)
     @test A isa IT.ITensor
     @test LT.Tensor(A) == a

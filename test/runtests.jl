@@ -1,7 +1,7 @@
-using LabelledTensors
+using TNQSTensors
 using Test
 
-@testset "LabelledTensors.jl" begin
+@testset "TNQSTensors.jl" begin
     include("test_interface.jl")
     include("test_native_backend.jl")
     include("factorizations.jl")

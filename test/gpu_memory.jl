@@ -2,7 +2,7 @@
 module GPUMemoryTests
 using LinearAlgebra, Random, Test
 import CUDA
-import LabelledTensors as LT
+import TNQSTensors as LT
 const TI = LT.TensorInterface
 
 CUDA.functional() || error("GPU tests require a CUDA device")

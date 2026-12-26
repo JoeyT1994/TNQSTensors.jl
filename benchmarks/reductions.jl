@@ -1,6 +1,6 @@
 # Compare two ways of producing the same gate split or rank-limited product.
 using LinearAlgebra, Random, Statistics
-import LabelledTensors as LT
+import TNQSTensors as LT
 const TI = LT.TensorInterface
 
 length(ARGS) == 2 && ARGS[1] in ("cpu", "gpu") ||

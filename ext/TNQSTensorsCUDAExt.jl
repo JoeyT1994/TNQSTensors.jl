@@ -1,11 +1,11 @@
 # Batched kernels on CUDA devices: with CUDA.jl loaded, gate layers and belief propagation on a
 # CUDA state run one cuBLAS call per batch of site tensors.
-module LabelledTensorsCUDAExt
+module TNQSTensorsCUDAExt
 
 using CUDA: CUDA, CuArray
 using LinearAlgebra: LinearAlgebra, BlasFloat
-import LabelledTensors.TensorInterface as TI
-import LabelledTensors.NativeBackend as N
+import TNQSTensors.TensorInterface as TI
+import TNQSTensors.NativeBackend as N
 
 include("cuda_factorize.jl")
 include("cuda_permute.jl")

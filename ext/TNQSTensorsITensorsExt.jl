@@ -1,8 +1,8 @@
-module LabelledTensorsITensorsExt
+module TNQSTensorsITensorsExt
 
 import ITensors as IT
-import LabelledTensors as LT
-using LabelledTensors: TensorInterface as TI
+import TNQSTensors as LT
+using TNQSTensors: TensorInterface as TI
 
 # Reuse the ID so neighbours converted in separate calls still share a bond.
 tag_symbols(tags) = Symbol.(split(IT.TagSets.tagstring(tags), ','; keepempty = false))

@@ -16,7 +16,7 @@ settings. Use the scripts below to repeat the measurements on your own system.
 [Apple M5 Max samples](results/m5-max-reductions.csv) ·
 [Popeye V100S samples](results/popeye-v100s-reductions.csv)
 
-These measurements compare two paths within LabelledTensors 0.1.3.
+These measurements compare two paths within TNQSTensors 0.1.3.
 Both use Julia 1.12.7, four Julia threads, one BLAS thread and `ComplexF64`.
 Popeye job 2557910 used a V100S PCIe 32 GB. The M5 Max CPU run used a
 different machine. Each ratio compares times within a single column pair.
@@ -191,7 +191,7 @@ tensors. The three packages receive the same coefficients, physical leg
 order and contracted legs. The suite excludes tensor construction, SVD,
 gate application, message passing and other simulation work.
 
-In these tables LT means LabelledTensors. Historical CSV files retain the
+In these tables LT means TNQSTensors. Historical CSV files retain the
 original library name `FastSimpleTensors` and column names. The report
 script accepts either library name. The package UUID and the measured
 values are unchanged.
@@ -224,7 +224,7 @@ matrix sweep keeps the dense shape fixed as the sector count increases.
 
 ## Measurement
 
-- Use allocating `A * B` for LabelledTensors and ITensors. TensorKit uses
+- Use allocating `A * B` for TNQSTensors and ITensors. TensorKit uses
   `TensorMap` composition for grouped contractions and `@tensor` with explicit
   indices for interleaved ones.
 - Generate inputs with a seeded Julia `Xoshiro`. Compute a dense reference
@@ -244,7 +244,7 @@ matrix sweep keeps the dense shape fixed as the sector count increases.
 
 ## Reproduce
 
-Run from the LabelledTensors checkout using Julia 1.12 or later.
+Run from the TNQSTensors checkout using Julia 1.12 or later.
 Benchmark dependencies live in separate environments.
 
 ```sh
@@ -485,7 +485,7 @@ julia --startup-file=no benchmarks/report.jl u1-4t-1.csv
 
 - Intel Xeon Platinum 8268 at 2.90 GHz, four Julia threads and one OpenBLAS
   thread. NVIDIA Tesla V100S PCIe 32 GB, driver 580.196.11 and CUDA 12.9.
-- Julia 1.12.7, LabelledTensors 0.1.1 (LT, commit `963e89e`),
+- Julia 1.12.7, TNQSTensors 0.1.1 (LT, commit `963e89e`),
   ITensors 0.9.34 (IT), TensorKit 0.17.5 (TK), NDTensors 0.4.35,
   TensorOperations 5.8.6 and CUDA.jl 6.6.0.
 - The nine examples in the paired summary use dimension 256 for matrix
@@ -586,7 +586,7 @@ OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=benchmarks -t 4 benchma
 The tables below retain the v0.1.0 baseline.
 
 [Raw CPU samples](results/m5-max.csv) · Julia 1.12.7 · four Julia threads ·
-one OpenBLAS thread · LabelledTensors 0.1.0 (LT) · ITensors 0.9.32 (IT) ·
+one OpenBLAS thread · TNQSTensors 0.1.0 (LT) · ITensors 0.9.32 (IT) ·
 TensorKit 0.17.2 (TK) · NDTensors 0.4.32 · TensorOperations 5.8.2.
 
 ### Dense, grouped legs

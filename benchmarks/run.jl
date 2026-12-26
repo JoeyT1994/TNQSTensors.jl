@@ -1,7 +1,7 @@
 # Run with --project=benchmarks for CPU or --project=benchmarks/gpu for CUDA.
 using LinearAlgebra, Printf, Random, Statistics
 using Adapt: adapt
-import LabelledTensors as LT
+import TNQSTensors as LT
 import ITensors as IT
 import TensorKit as TK
 using TensorKit: ⊗
@@ -18,7 +18,7 @@ if mode != "cpu"
     CUDA.allowscalar(false)
 end
 
-const libraries = ("LabelledTensors", "ITensors", "TensorKit")
+const libraries = ("TNQSTensors", "ITensors", "TensorKit")
 const rounds = u1_only ? 60 : 15
 
 # Bind the concrete callable and operands before starting any timers.

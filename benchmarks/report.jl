@@ -2,7 +2,7 @@
 using Statistics: median
 using Printf: @sprintf
 
-const libs = ("LabelledTensors", "ITensors", "TensorKit")
+const libs = ("TNQSTensors", "ITensors", "TensorKit")
 const codes = ("LT", "IT", "TK")
 const names = Dict("matrix" => "Matrix", "MPS" => "MPS", "rank4" => "Rank 4",
     "rank5" => "Rank 5", "U1matrix" => "U(1) matrix", "U1rank4" => "U(1) rank 4")
@@ -28,7 +28,7 @@ function parse_results(path; operation = nothing)
         length(cols) == length(header) || error("Incomplete row")
         device, family, n, q, layout, lib, err = cols
         # Keep measurements taken before the rename readable without rewriting them.
-        lib == "FastSimpleTensors" && (lib = "LabelledTensors")
+        lib in ("FastSimpleTensors", "LabelledTensors") && (lib = "TNQSTensors")
         device in ("CPU","GPU") && lib in libs || error("Invalid device or library")
         0 <= parse(Float64, err) < 1e-11 || error("Failed correctness check")
         case = (String(family), parse(Int, n), parse(Int, q), String(layout))

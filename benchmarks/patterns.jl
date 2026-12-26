@@ -112,7 +112,7 @@ end
 function write_pattern(io, p, id, gpu, errors, times)
     device = gpu ? "GPU" : "CPU"
     desc = map(x -> join(x,'x'), (p.left, p.shared, p.right, p.pa, p.pb))
-    for (i, lib) in enumerate(("LabelledTensors", "TensorKit"))
+    for (i, lib) in enumerate(("TNQSTensors", "TensorKit"))
         println(io, join((device, id, desc..., lib, errors[i], times[i,:]...), ','))
     end
     flush(io)

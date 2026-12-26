@@ -1,4 +1,4 @@
-name = "LabelledTensors"
+name = "TNQSTensors"
 uuid = "4389ff24-0f00-45c5-927a-6ff67b091965"
 authors = ["JoeyT1994 <jtindall@flatironinstitute.org>", "and contributors"]
 version = "0.1.4"
@@ -14,8 +14,8 @@ CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
 ITensors = "9136182c-28ba-11e9-034c-db9fb085ebd5"
 
 [extensions]
-LabelledTensorsCUDAExt = "CUDA"
-LabelledTensorsITensorsExt = "ITensors"
+TNQSTensorsCUDAExt = "CUDA"
+TNQSTensorsITensorsExt = "ITensors"
 
 [compat]
 Adapt = "4.3"

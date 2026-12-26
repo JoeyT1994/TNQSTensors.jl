@@ -2,7 +2,7 @@
 module FactorizationTests
 using LinearAlgebra, Random, Test
 using Adapt: adapt
-import LabelledTensors as LT
+import TNQSTensors as LT
 
 const gpu = abspath(PROGRAM_FILE) == (@__FILE__) && ARGS == ["gpu"]
 if gpu

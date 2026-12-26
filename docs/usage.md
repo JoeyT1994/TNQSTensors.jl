@@ -1,4 +1,4 @@
-# Using LabelledTensors.jl
+# Using TNQSTensors.jl
 
 ## Installation
 
@@ -7,8 +7,8 @@ Julia environment with the following command.
 
 ```julia
 using Pkg
-Pkg.add(url="git@github.com:JoeyT1994/LabelledTensors.jl.git")
-using LabelledTensors
+Pkg.add(url="git@github.com:JoeyT1994/TNQSTensors.jl.git")
+using TNQSTensors
 ```
 
 ## Getting started
@@ -16,7 +16,7 @@ using LabelledTensors
 From a checkout of this repository, run
 `julia --project=. -e 'using Pkg; Pkg.instantiate()'` and start
 `julia --project=.`. To use the checkout in another Julia environment, run
-`pkg> dev /path/to/LabelledTensors.jl` there.
+`pkg> dev /path/to/TNQSTensors.jl` there.
 
 ### Contract two tensors
 
@@ -24,7 +24,7 @@ A shared index tells `*` which dimensions to sum over. Two calls to
 `Index(2)` give distinct indices, even if their dimensions and tags match.
 
 ```julia
-using LabelledTensors
+using TNQSTensors
 
 i, j, k = Index(2), Index(3), Index(2)
 A = from_array([1.0 2 3; 4 5 6], (i, j))
@@ -47,7 +47,7 @@ reconstructs the approximation. The error is the discarded fraction of the
 squared norm.
 
 ```julia
-using LabelledTensors, LinearAlgebra
+using TNQSTensors, LinearAlgebra
 
 i, j = Index(2), Index(2)
 T = from_array([3.0 0; 0 1], (i, j))
@@ -70,7 +70,7 @@ to `svd`, `factorize_svd` or `factorize` with `maxdim`. The full SVD is the
 default. The example requests 16 of 256 possible singular directions.
 
 ```julia
-using LabelledTensors, LinearAlgebra, Random
+using TNQSTensors, LinearAlgebra, Random
 
 i, j = Index(256), Index(256)
 A = random_tensor(Xoshiro(3), ComplexF64, [i, j])
@@ -97,7 +97,7 @@ A graded index has a direction. `dag` reverses it. Each nonzero block has
 equal incoming and outgoing charge. This operator stores two entries.
 
 ```julia
-using LabelledTensors
+using TNQSTensors
 
 i = new_index(2; charges = [0, 1], symmetry = "U1")
 j = sim(i)
@@ -118,7 +118,7 @@ a fermionic operator to a matrix.
   The [tensor interface](../src/tensor_interface.jl) also provides batched
   contractions and QR factorizations.
 - Load ITensors.jl and use `ITensors.ITensor(T)` or
-  `LabelledTensors.Tensor(it)` to convert dense tensors. Both conversions
+  `TNQSTensors.Tensor(it)` to convert dense tensors. Both conversions
   copy the data and preserve shared index IDs and prime levels. Graded
   indices are unsupported by this conversion.
 
