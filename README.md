@@ -1,6 +1,6 @@
 # LabelledTensors.jl
 
-LabelledTensors is designed as an optional tensor backend of
+LabelledTensors is designed as the default tensor backend of
 [TensorNetworkQuantumSimulator.jl](https://github.com/JoeyT1994/TensorNetworkQuantumSimulator.jl),
 supporting U(1) and fermionic symmetries and optimized for pure speed and
 stability.
