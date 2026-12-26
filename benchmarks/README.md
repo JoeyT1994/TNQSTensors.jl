@@ -150,6 +150,40 @@ For CPU and GPU on the same machine, use `--project=benchmarks/gpu` and
 cover both precisions, real and complex inputs, rank deficiency, extreme
 QR scales, rectangular shapes, truncation and unequal charge blocks.
 
+## CUDA memory in batched products
+
+The [CUDA memory tests](../test/gpu_memory.jl) check that calls to
+`batched_mul!` can reuse their scratch space immediately. They also check
+that the original operands and the destination remain usable. Run them
+after setting up the GPU environment.
+
+```sh
+julia --project=benchmarks/gpu test/gpu_memory.jl
+```
+
+On a V100S, four successive products of the form AᴴB with two
+8192 × 64 × 108 ComplexF64 arrays gave the following readings. Each
+product closes the long axis in 128-row pieces and sums the results.
+The caller keeps both inputs and the 64 × 64 × 108 output throughout.
+
+| Version | Before (MiB) | After four products (MiB) | After collection (MiB) |
+| --- | ---: | ---: | ---: |
+| 0.1.3 | 1734.75 | 10374.75 | 1734.75 |
+| 0.1.4 | 1734.75 | 1734.75 | 1734.75 |
+
+These are synchronized CUDA pool **used** bytes in MiB, excluding free
+space reserved by the pool. The two transposes (864 MiB each) and the
+partial products (432 MiB) still occupy space during a call. The new
+transpose and explicit release of reshaped arrays let the pool reuse
+that space as soon as the stream finishes with it. The library does
+not force garbage collection or synchronize the device to do this.
+
+Popeye jobs `2558938` and `2558946` used Julia 1.12.7 and CUDA.jl 6.6.0.
+Each process warmed up the multiplication, collected garbage, then ran
+four calls with no explicit collection between them. The regression
+test uses smaller arrays and temporarily disables collection to check
+that the result is independent of its timing.
+
 ## Pairwise tensor contractions
 
 Each row measures one allocating product of two labelled `ComplexF64`

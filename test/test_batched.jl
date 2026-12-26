@@ -2,6 +2,7 @@
 using LinearAlgebra
 using Random
 using Test
+import LabelledTensors as LT
 using LabelledTensors: TensorInterface as TI
 using LabelledTensors.TensorInterface: batched_mul, batched_qr!, batched_thin_qr!
 
@@ -31,6 +32,24 @@ using LabelledTensors.TensorInterface: batched_mul, batched_qr!, batched_thin_qr
             @test all(k -> Q[:, :, k]' * Q[:, :, k] ≈ I && Q[:, :, k] * R[:, :, k] ≈ X[:, :, k], 1:3)
         end
     end
+end
+
+@testset "Reusable stacks of different matrix sizes" begin
+    rng = Xoshiro(606)
+    left, right = LT.Tensor[], LT.Tensor[]
+    for (m, n, k) in ((3, 7, 2), (11, 3, 17), (3, 7, 2), (5, 4, 1))
+        i, j, l = LT.Index.((m, n, k))
+        push!(left, LT.random_tensor(rng, ComplexF64, [i, j]))
+        push!(right, LT.random_tensor(rng, ComplexF64, [l, j]))
+    end
+    a, b = TI.batch(left), TI.batch(right)
+    plans = Dict{Any, Any}()
+    for _ in 1:2
+        products = TI.batched_contract(a, b; plans)
+        @test all(i -> products[i] ≈ left[i] * right[i], eachindex(left))
+        TI.release!(products)
+    end
+    @test all(i -> a[i] ≈ left[i] && b[i] ≈ right[i], eachindex(left))
 end
 
 @testset "Truncation rule of a batched layer" begin

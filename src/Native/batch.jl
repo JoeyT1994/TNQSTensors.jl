@@ -216,6 +216,14 @@ struct ContractionPlan
     layouts::Vector{Union{Nothing, Layout}}
 end
 
+# Contiguous views and reshapes on a GPU each retain the entire stack.
+function with_stack(f::F, data, offset, m, n, count) where {F}
+    range = (offset + 1):(offset + m * n * count)
+    return TI.with_temporary(view(data, range), data) do slice
+        TI.with_temporary(f, reshape(slice, m, n, count), slice)
+    end
+end
+
 function TI.batched_contract(a::Batch, b::Batch; plans = nothing)
     length(a) == length(b) || throw(DimensionMismatch("Cannot contract $(length(a)) tensors with $(length(b))."))
     pairs = [pairing_of(a, b, k) for k in eachindex(a)]
@@ -226,9 +234,14 @@ function TI.batched_contract(a::Batch, b::Batch; plans = nothing)
     zeroed(n) = fill!(similar(a.data, T, n), 0)
     x, y = move_to_b!(zeroed(plan.lengths[1]), a.data, plan.a), move_to_b!(zeroed(plan.lengths[2]), b.data, plan.b)
     z = similar(a.data, T, plan.lengths[3])
-    stack(v, o, m, n, count) = reshape(view(v, (o + 1):(o + m * n * count)), m, n, count)
     for p in plan.products
-        TI.batched_mul!(stack(z, p.c, p.m, p.k, p.count), 'N', 'T', stack(x, p.a, p.m, p.n, p.count), stack(y, p.b, p.k, p.n, p.count))
+        with_stack(x, p.a, p.m, p.n, p.count) do A
+            with_stack(y, p.b, p.k, p.n, p.count) do B
+                with_stack(z, p.c, p.m, p.k, p.count) do C
+                    TI.batched_mul!(C, 'N', 'T', A, B)
+                end
+            end
+        end
     end
     data = move_to_a!(zeroed(plan.lengths[4]), z, plan.c)
     foreach(TI.release!, (x, y, z))

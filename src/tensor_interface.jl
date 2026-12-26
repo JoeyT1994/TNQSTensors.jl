@@ -409,6 +409,19 @@ collection. `A` must not be used afterwards; other arrays sharing its memory sta
 """
 release!(A) = nothing
 
+# Run f with an owned temporary. A reshape can return the input itself, so
+# leave that object alone when borrowing storage from an existing array.
+@inline function with_temporary(f::F, tmp, owner = nothing) where {F}
+    try
+        return f(tmp)
+    finally
+        tmp === owner || release!(tmp)
+    end
+end
+
+# Axis permutation for device work buffers that will be released explicitly.
+permute_axes(A, p) = permutedims(A, p)
+
 """
     batched_mul(tA, tB, A, B)
 

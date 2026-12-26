@@ -8,6 +8,7 @@ import LabelledTensors.TensorInterface as TI
 import LabelledTensors.NativeBackend as N
 
 include("cuda_factorize.jl")
+include("cuda_permute.jl")
 
 TI.batched_device(::CuArray) = true
 # similar(::CuArray, ...) allocates in the active CUDA context.
@@ -52,9 +53,12 @@ function TI.batched_mul!(C::CuArray{T, 3}, tA::Char, tB::Char, A::CuArray{T, 3},
         return mul_in_pieces!(C, tB, A, B, len)
     elseif tA != 'N' && tB == 'N' && 4 * (sizeof(A) + sizeof(B)) <= TI.free_memory(A)
         # pieces are contiguous only if the summed index comes last
-        X, Y = permutedims(A, (2, 1, 3)), permutedims(B, (2, 1, 3))
-        mul_in_pieces!(C, tA, X, Y, len)
-        foreach(TI.release!, (X, Y))
+        TI.with_temporary(TI.permute_axes(A, (2, 1, 3))) do X
+            # A Gram matrix needs only one copy of the transposed input.
+            TI.with_temporary(A === B ? X : TI.permute_axes(B, (2, 1, 3)), X) do Y
+                mul_in_pieces!(C, tA, X, Y, len)
+            end
+        end
         return tA == 'C' ? conj!(C) : C
     end
     return CUDA.CUBLAS.gemm_strided_batched!(tA, tB, α, A, B, β, C)
@@ -70,10 +74,20 @@ function mul_in_pieces!(C::CuArray{T, 3}, tB, A, B, len) where {T}
     m, k, count = size(C)
     pieces = size(A, 2) ÷ len
     α, β = factors(T)
-    P = CuArray{T, 3}(undef, m, k, pieces * count)
-    CUDA.CUBLAS.gemm_strided_batched!('N', tB, α, reshape(A, m, len, :), reshape(B, k, len, :), β, P)
-    sum!(reshape(C, m * k, 1, count), reshape(P, m * k, pieces, count))
-    TI.release!(P)
+    # Each reshape can hold its own reference. Retire both aliases and
+    # scratch storage after their last use on the active CUDA stream.
+    TI.with_temporary(CuArray{T, 3}(undef, m, k, pieces * count)) do P
+        TI.with_temporary(reshape(A, m, len, :), A) do a
+            TI.with_temporary(reshape(B, k, len, :), B) do b
+                CUDA.CUBLAS.gemm_strided_batched!('N', tB, α, a, b, β, P)
+            end
+        end
+        TI.with_temporary(reshape(C, m * k, 1, count), C) do c
+            TI.with_temporary(reshape(P, m * k, pieces, count), P) do p
+                sum!(c, p)
+            end
+        end
+    end
     return C
 end
 

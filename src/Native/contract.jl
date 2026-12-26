@@ -1,20 +1,20 @@
 is_identity(p) = all(k -> @inbounds(p[k] == k), eachindex(p))
 
 # The entries of `src`, of dimensions `dims`, with leg `p[k]` moved to position `k`.
-# Keep a simple swap on flat device storage. Use the CUDA permutation
-# implementation for large transposes and arbitrary multi-axis permutations.
+# Keep swaps of adjacent groups of axes on flat device storage.
 function permute(src::AbstractVector, dims, p)
     swap = TI.batched_device(src) ? adjacent_swap(dims, p) : nothing
     if !isnothing(swap)
         run, nx, ny, _ = swap
-        if run > 1 || min(nx, ny) <= 4
-            dst = similar(src)
-            I = device_index_type(length(src))
-            TI.parallel_for(swap_entry!, src, length(src), dst, src, I(run), I(nx), I(ny))
-            return dst
-        end
+        return device_swap!(similar(src), src, run, nx, ny)
     end
     return vec(permutedims(reshape(src, dims...), p))
+end
+device_swap!(dst, src, run, nx, ny) = linear_swap!(dst, src, run, nx, ny)
+function linear_swap!(dst, src, run, nx, ny)
+    I = device_index_type(length(src))
+    TI.parallel_for(swap_entry!, src, length(src), dst, src, I(run), I(nx), I(ny))
+    return dst
 end
 @inline function swap_entry!(k, dst, src, run::I, nx, ny) where {I}
     j, r = divrem(I(k) - one(I), run)
