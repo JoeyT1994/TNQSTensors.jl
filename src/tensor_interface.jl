@@ -52,6 +52,183 @@ for f in [
 end
 
 """
+    inds(t; plev = nothing)
+
+The indices of `t` in storage order, or only those with prime level `plev`. Without `plev` this is the
+tensor's own vector. Copy it before changing it.
+"""
+inds
+
+"""
+    dim(i)
+
+The dimension of an index, or the product of the dimensions of several indices or of a tensor's.
+"""
+dim
+
+"""
+    tags(i)
+
+The tags of the index `i`, as symbols. They are labels only and play no part in comparing indices.
+"""
+tags
+
+"""
+    plev(i)
+
+The prime level of the index `i`. Indices with different prime levels are different.
+"""
+plev
+
+"""
+    commoninds(a, b)
+
+The indices of `a` that `b` has too, in the order of `a`. Both can be tensors or collections of indices.
+"""
+commoninds
+
+"""
+    commonind(a, b)
+
+The first of [`commoninds`](@ref)`(a, b)`, or `nothing`.
+"""
+commonind
+
+"""
+    uniqueinds(a, bs...)
+
+The indices of `a` that none of `bs` have.
+"""
+uniqueinds
+
+"""
+    new_index(d; tags = "", charges = nothing, symmetry = "U1")
+
+An index of dimension `d`. With `charges`, one for every basis state, it is graded by `symmetry`,
+which is `"U1"`, `"fZ2"`, `"fU1"` or `"fU1xfU1"`.
+"""
+new_index
+
+"""
+    sim(i; tags = tags(i))
+
+A new index with the space of `i`, a fresh identity and prime level zero.
+"""
+sim
+
+"""
+    prime(x, n = 1)
+    prime(t, is)
+
+Raise the prime level of an index, or of every index of a tensor or collection, by `n`. The second form
+raises only the indices `is` of the tensor `t`, by one.
+"""
+prime
+
+"""
+    noprime(x)
+
+Set the prime level of an index, or of every index of a tensor or collection, to zero.
+"""
+noprime
+
+"""
+    replaceinds(t, from, to)
+
+The tensor `t` with each index in `from` replaced by the one at the same place in `to`, which needs the
+same space. Indices that `t` does not have are ignored. The result shares its entries with `t`.
+"""
+replaceinds
+
+"""
+    replaceind(t, i, j)
+
+[`replaceinds`](@ref) for a single index.
+"""
+replaceind
+
+"""
+    dag(x)
+
+The conjugate of a tensor, with the arrows of graded indices reversed. For an index, only the arrow is
+reversed. The indices keep their order, which gives fermionic tensors the signs of a reversal.
+"""
+dag
+
+"""
+    isgraded(x)
+
+Whether an index, or any index of a tensor, carries charges.
+"""
+isgraded
+
+"""
+    from_array(A, is)
+    from_array(A, outs, ins)
+
+A tensor with the indices `is` and a copy of the entries of `A`, which has one axis per index or lists
+the entries with the first index fastest. Integers become floating-point numbers. Entries that break
+the symmetry of graded indices throw an `ArgumentError`.
+
+The second form gives the tensor `t` with `matrix(t, outs, ins) == A`, on the legs `outs` and `dag.(ins)`.
+"""
+from_array
+
+"""
+    random_tensor([rng], T, is)
+
+A tensor with normally distributed entries of type `T` on the indices `is`. On graded indices only the
+entries that conserve charge are drawn.
+"""
+random_tensor
+
+"""
+    onehot([T], i => k, ...)
+
+The tensor that is one where every index `i` takes its value `k`, and zero elsewhere.
+"""
+onehot
+
+"""
+    delta([T], is...)
+
+The tensor that is one where all the indices take the same value, and zero elsewhere. For two graded
+indices it pairs the states between which charge is conserved.
+"""
+delta
+
+"""
+    array(t)
+    array(t, is...)
+
+The entries of `t` with one axis per index, in storage order or in the order `is`. The result can share
+storage with `t`. Copy it before changing it.
+"""
+array
+
+"""
+    scalar(t)
+
+The entry of a tensor whose indices, if any, all have dimension one, as a number on the CPU.
+"""
+scalar
+
+"""
+    contract(ts; sequence = nothing, product = *)
+
+Contract the tensors `ts` from left to right, or in the order of the nested positions `sequence`, such
+as `[[1, 3], 2]`. `product(a, b)` contracts a pair. The contraction of a single tensor is that tensor.
+"""
+contract
+
+"""
+    inner(a, b)
+
+The scalar product of two tensors with the same indices, conjugate linear in `a`.
+"""
+inner
+
+"""
     same_space(i, j)
 
 Whether indices `i` and `j` have interchangeable spaces, including sector structure

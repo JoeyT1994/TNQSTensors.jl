@@ -56,3 +56,28 @@ end
     @test array(u * v, i,j,k,l) ≈ ax
     @test array(from_array(permutedims(ax, (1,3,2,4)), (i,dag(k),j,dag(l))) * b, i,j,m,n) ≈ array(a*b)
 end
+
+@testset "Matrix shapes" begin
+    TI = TNQSTensors.TensorInterface
+    i, j, k = Index(2), Index(2), Index(2)
+    M = reshape(1.0:8.0, 2, 4)
+    for f in (from_array, TI.from_matrix)
+        @test matrix(f(M, [i], [j, k]), [i], [j, k]) == M
+        @test_throws DimensionMismatch f(permutedims(M), [i], [j, k])
+    end
+    @test array(from_array(reshape(M, 2, 2, 2), [i], [j, k])) == reshape(M, 2, 2, 2)
+    @test array(from_array(vec(M), [i], [j, k])) == reshape(M, 2, 2, 2)
+    @test array(from_array([1.0 2; 3 4], [i, j], Index[])) == [1 2; 3 4]
+    g, h = new_index(2; charges = [0, 1]), new_index(3; charges = [0, 1, 1])
+    G = [1.0 0 0; 0 2 3]
+    for f in (from_array, TI.from_matrix)
+        @test matrix(f(G, [g], [h]), [g], [h]) == G
+        @test_throws DimensionMismatch f(permutedims(G), [g], [h])
+    end
+end
+
+@testset "Exported names have docstrings" begin
+    if isdefined(Base.Docs, :undocumented_names)
+        @test isempty(Base.Docs.undocumented_names(TNQSTensors))
+    end
+end

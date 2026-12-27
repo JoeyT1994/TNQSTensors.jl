@@ -2,21 +2,22 @@
 
 ## Installation
 
-This repository is private. With GitHub SSH access, install it in your
-Julia environment with the following command.
+TNQSTensors needs Julia 1.10 or later. It is not in the General registry yet.
+With access to the repository, clone it and add the checkout to your Julia
+environment.
 
-```julia
-using Pkg
-Pkg.add(url="git@github.com:JoeyT1994/TNQSTensors.jl.git")
-using TNQSTensors
+```sh
+git clone https://github.com/JoeyT1994/TNQSTensors.jl.git
+julia -e 'using Pkg; Pkg.develop(path="TNQSTensors.jl")'
+```
+
+**After registration**, and not before, this is enough.
+
+```julia-repl
+pkg> add TNQSTensors
 ```
 
 ## Getting started
-
-From a checkout of this repository, run
-`julia --project=. -e 'using Pkg; Pkg.instantiate()'` and start
-`julia --project=.`. To use the checkout in another Julia environment, run
-`pkg> dev /path/to/TNQSTensors.jl` there.
 
 ### Contract two tensors
 
@@ -36,7 +37,9 @@ C = A * B
 
 `from_array` copies entries in the supplied index order, and an array with one
 axis per index must have matching dimensions. Use `array(C, k, i)`
-to read the result in a different order. Use `sim(i)` to create a fresh
+to read the result in a different order. `array`, `matrix` and `inds` can
+return the tensor's own storage, so copy their results before changing them.
+Use `sim(i)` to create a fresh
 index with the same space or `prime(i)` to distinguish two copies of a leg.
 
 ### Split and truncate
@@ -120,7 +123,9 @@ a fermionic operator to a matrix.
 - Load ITensors.jl and use `ITensors.ITensor(T)` or
   `TNQSTensors.Tensor(it)` to convert dense tensors. Both conversions
   copy the data and preserve shared index IDs and prime levels. Graded
-  indices are unsupported by this conversion.
+  indices are unsupported by this conversion. The two packages export many
+  of the same names, such as `Index` and `inds`. When you need both, use
+  `import ITensors` and qualify its names.
 
 ## Tests
 

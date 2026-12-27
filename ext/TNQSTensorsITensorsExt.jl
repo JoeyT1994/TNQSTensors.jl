@@ -26,7 +26,14 @@ function IT.ITensor(t::LT.Tensor)
 end
 
 function LT.Tensor(t::IT.ITensor)
+    # A combiner has no entries of its own, and an ITensor that was never filled stands for zeros.
+    IT.storage(t) isa IT.NDTensors.Combiner &&
+        throw(ArgumentError("Cannot convert an ITensors combiner. Contract it first."))
     is = LT.Index.(IT.inds(t))
+    if IT.isemptystorage(t)
+        T = eltype(t) <: Union{AbstractFloat, Complex} ? eltype(t) : Float64
+        return TI.wrap_array(zeros(T, TI.dim(is)), is)
+    end
     return TI.wrap_array(copy(IT.array(t)), is)
 end
 

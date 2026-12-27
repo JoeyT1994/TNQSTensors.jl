@@ -86,15 +86,21 @@ function TI.from_array(A::AbstractArray, legs::IndexCollection)
 end
 # Exact numbers become floating-point ones, on which every operation is defined.
 float_type(T::Type) = T <: Union{Integer, Rational, Complex{<:Union{Integer, Rational}}} ? float(T) : T
-# As a matrix: `TI.matrix(t, outs, ins)` returns it.
-TI.from_array(A::AbstractArray, outs::IndexCollection, ins::IndexCollection) =
-    column_signs(TI.from_array(A, Index[outs..., TI.dag(ins)...]), length(outs))
+# As a matrix: `TI.matrix(t, outs, ins)` returns it. An array with one axis per leg works too, which
+# for two legs on one side is also a matrix.
+function TI.from_array(A::AbstractArray, outs::IndexCollection, ins::IndexCollection)
+    ndims(A) == 2 && length(outs) + length(ins) != 2 && check_matrix_size(A, outs, ins)
+    return column_signs(TI.from_array(A, Index[outs..., TI.dag(ins)...]), length(outs))
+end
+check_matrix_size(M, outs, ins) = size(M) == (TI.dim(outs), TI.dim(ins)) ||
+    throw(DimensionMismatch("Got a matrix of size $(size(M)) for rows of dimensions $(TI.dim.(outs)) and columns of dimensions $(TI.dim.(ins))."))
 function TI.from_matrix(M::AbstractMatrix, outs, ins)
-    legs = Index[outs..., TI.dag(collect(Index, ins))...]
+    outs, ins = collect(Index, outs), collect(Index, ins)
+    check_matrix_size(M, outs, ins)
+    legs = Index[outs; TI.dag(ins)]
     M = in_type(float_type(eltype(M)), M)
     l = layout(legs)
     isnothing(l) && return Tensor(vec(copy(M)), legs, l)
-    length(M) == TI.dim(legs) || throw(DimensionMismatch("Got $(length(M)) entries for indices of dimensions $(TI.dim.(legs))."))
     return column_signs(Tensor(to_a!(similar(M, l.length), vec(M), expansion(l)), legs, l), length(outs))
 end
 TI.wrap_array(A::AbstractArray, legs::IndexCollection) = tensor_of_entries(vec(A), collect(Index, legs))
