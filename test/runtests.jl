@@ -9,4 +9,5 @@ using Test
     include("interleaved.jl")
     include("test_batched.jl")
     include("cpu_kernels.jl")
+    include("operations.jl")
 end

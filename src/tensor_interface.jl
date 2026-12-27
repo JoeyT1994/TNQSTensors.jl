@@ -292,7 +292,7 @@ The bra of `t`, for closing its legs `is` with their own scalar product. If `ts`
 open legs are the `is` of all its tensors, contracting it with `metric_dag.(ts, is)` gives its squared
 norm. With fermions that differs from the contraction with its bra by the parity of some legs.
 
-Isometries `Q`, with a new leg, that project a network onto `is` by `Q * (Q† * t)` have
+Isometries `Q`, with a new leg along which charge flows out of them, that project a network onto `is` by `Q * (Q† * t)` have
 `Q† = metric_dag(Q, is)`, and `inverse` recovers `Q` from `Q†`.
 """
 metric_dag(t, is; inverse = false) = dag(t)
