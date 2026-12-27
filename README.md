@@ -1,12 +1,10 @@
 # TNQSTensors.jl
 
-TNQSTensors is designed as the default tensor backend of
+TNQSTensors is designed to be an independent tensor backend for
 [TensorNetworkQuantumSimulator.jl](https://github.com/JoeyT1994/TensorNetworkQuantumSimulator.jl),
-supporting U(1) and fermionic symmetries and optimized for pure speed and
-stability.
+supporting U(1) and fermionic symmetries and optimized for speed.
 
-The axes of a tensor carry labels. Multiplication sums over shared labels
-and leaves the other axes in the result.
+The axes of a tensor carry labels. Multiplication sums over shared labels.
 
 ```julia
 using TNQSTensors
@@ -23,11 +21,10 @@ charge conservation, fermionic signs and CUDA support.
 
 ## Acknowledgments
 
-This package grew out of [TensorNetworkQuantumSimulator.jl](https://github.com/JoeyT1994/TensorNetworkQuantumSimulator.jl/tree/bb8fc49140bfe523c1bff6d93fc4e1ff13095ab6).
+This package was created to satisfy the needs of [TensorNetworkQuantumSimulator.jl](https://github.com/JoeyT1994/TensorNetworkQuantumSimulator.jl/tree/bb8fc49140bfe523c1bff6d93fc4e1ff13095ab6).
 Its index conventions follow [ITensors.jl](https://docs.itensor.org/ITensors/stable/IndexType.html),
 and its treatment of symmetry sectors shares ideas with
 [TensorKit.jl](https://quantumkithub.github.io/TensorKit.jl/stable/man/tensors/).
-AI coding assistants were used extensively in development and likely drew
-on both projects. We thank their authors and contributors.
+AI coding assistants were used extensively in development.
 
 [MIT license](LICENSE)
