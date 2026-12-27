@@ -1,5 +1,7 @@
 # TNQSTensors.jl
 
+[![Line coverage](https://raw.githubusercontent.com/JoeyT1994/TNQSTensors.jl/coverage/coverage.svg)](https://github.com/JoeyT1994/TNQSTensors.jl/actions/workflows/Coverage.yml)
+
 TNQSTensors is designed to be an independent tensor backend for
 [TensorNetworkQuantumSimulator.jl](https://github.com/JoeyT1994/TensorNetworkQuantumSimulator.jl),
 supporting U(1) and fermionic symmetries and heavily optimized for speed on both CPU and GPU.
@@ -21,9 +23,9 @@ charge conservation, fermionic signs and CUDA support.
 
 ## Acknowledgments
 
-This package was created soley to satisfy the needs of [TensorNetworkQuantumSimulator.jl](https://github.com/JoeyT1994/TensorNetworkQuantumSimulator.jl/tree/bb8fc49140bfe523c1bff6d93fc4e1ff13095ab6).
+This package was created solely to satisfy the needs of [TensorNetworkQuantumSimulator.jl](https://github.com/JoeyT1994/TensorNetworkQuantumSimulator.jl/tree/bb8fc49140bfe523c1bff6d93fc4e1ff13095ab6).
 Its index conventions are inspired by [ITensors.jl](https://docs.itensor.org/ITensors/stable/IndexType.html),
-and its treatment of symmetry sectors are inspired by
+and its treatment of symmetry sectors is inspired by
 [TensorKit.jl](https://quantumkithub.github.io/TensorKit.jl/stable/man/tensors/). It is not intended to be a competitor of these libraries.
 AI coding assistants were used extensively in development.
 

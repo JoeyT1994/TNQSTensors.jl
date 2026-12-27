@@ -2,19 +2,18 @@
 
 ## Installation
 
-TNQSTensors needs Julia 1.10 or later. It is not in the General registry yet.
-With access to the repository, clone it and add the checkout to your Julia
+TNQSTensors needs Julia 1.10 or later.
+
+```julia-repl
+pkg> add TNQSTensors
+```
+
+To work on the package itself, clone it and add the checkout to your Julia
 environment.
 
 ```sh
 git clone https://github.com/JoeyT1994/TNQSTensors.jl.git
 julia -e 'using Pkg; Pkg.develop(path="TNQSTensors.jl")'
-```
-
-**After registration**, and not before, this is enough.
-
-```julia-repl
-pkg> add TNQSTensors
 ```
 
 ## Getting started
