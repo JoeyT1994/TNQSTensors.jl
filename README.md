@@ -21,10 +21,10 @@ charge conservation, fermionic signs and CUDA support.
 
 ## Acknowledgments
 
-This package was created to satisfy the needs of [TensorNetworkQuantumSimulator.jl](https://github.com/JoeyT1994/TensorNetworkQuantumSimulator.jl/tree/bb8fc49140bfe523c1bff6d93fc4e1ff13095ab6).
+This package was created soley to satisfy the needs of [TensorNetworkQuantumSimulator.jl](https://github.com/JoeyT1994/TensorNetworkQuantumSimulator.jl/tree/bb8fc49140bfe523c1bff6d93fc4e1ff13095ab6).
 Its index conventions are inspired by [ITensors.jl](https://docs.itensor.org/ITensors/stable/IndexType.html),
 and its treatment of symmetry sectors are inspired by
-[TensorKit.jl](https://quantumkithub.github.io/TensorKit.jl/stable/man/tensors/). 
+[TensorKit.jl](https://quantumkithub.github.io/TensorKit.jl/stable/man/tensors/). It is not intended to be a competitor of these libraries.
 AI coding assistants were used extensively in development.
 
 [MIT license](LICENSE)
