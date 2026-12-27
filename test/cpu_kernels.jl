@@ -101,6 +101,47 @@ end
     @test all(fetch, tasks)
 end
 
+@testset "Custom products can retain contraction storage" begin
+    n = 32
+    i, j, k = Index(n), Index(n), Index(n)
+    A = from_array(Matrix{Float64}(I, n, n), [i, j])
+    B = from_array(ones(n, n), [j, k])
+    Z = from_array(zeros(n, n), [j, k])
+    unit = from_array([1.0], Index[])
+    TI.with_kernel_workspace() do
+        # A view of an intermediate can itself be the final result.
+        as_view(a, b) = b === unit ? TI.wrap_array(view(a.data, :), a.legs) : a * b
+        result = contract([A, B, unit]; product = as_view)
+        later = A * Z
+        @test !Base.mightalias(result.data, later.data)
+        @test all(isone, result.data)
+
+        # An observer can keep the result of a nested branch without returning a view.
+        saved = Tensor[]
+        observe(a, b) = (push!(saved, a * b); last(saved))
+        result = contract([unit, A, B]; sequence = [1, [2, 3]], product = observe)
+        later = A * Z
+        @test !Base.mightalias(first(saved).data, later.data)
+        @test all(isone, first(saved).data) && all(isone, result.data)
+
+        # A callback can return borrowed storage unrelated to either operand.
+        borrowed = A * B
+        cached(a, b) = b === B ? borrowed : a * b
+        result = contract([A, B, unit]; product = cached)
+        later = A * Z
+        @test !Base.mightalias(borrowed.data, later.data)
+        @test all(isone, borrowed.data) && all(isone, result.data)
+
+        # The native path still reuses the temporary, never the live result.
+        result = contract([A, B, unit])
+        pool = TI.kernel_workspace()[NB.FreeVectors{Float64}]
+        temporary = last(pool.vectors)
+        later = A * Z
+        @test later.data === temporary
+        @test all(isone, result.data) && all(iszero, later.data)
+    end
+end
+
 @testset "Contraction sequences" begin
     i = Index(2)
     ts = [random_tensor(Float64, [i, Index(2)]) for _ in 1:2]

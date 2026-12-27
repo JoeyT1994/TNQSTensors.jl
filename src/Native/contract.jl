@@ -654,17 +654,21 @@ function contract_nested(product, ts, seq)
     for s in Iterators.drop(seq, 1)
         x, own_x = contract_nested(product, ts, s)
         result = product(acc, x)
-        apart = !shares_storage(result, acc) && !shares_storage(result, x)
-        if apart
+        owned = owns_product(product, acc, x)
+        if owned
             own_acc && recycle!(acc)
             own_x && x !== acc && recycle!(x)
         end
-        acc, own_acc = result, apart
+        acc, own_acc = result, owned
     end
     return acc, own_acc
 end
-shares_storage(a::Tensor, b::Tensor) = is_blas_vector(a.data) && is_blas_vector(b.data) && pointer(a.data) == pointer(b.data)
-shares_storage(a, b) = true
+
+# Only native multiplication of plain CPU vectors guarantees a fresh result
+# without retaining its operands. A callback can keep an intermediate even
+# when its return value does not alias either input.
+owns_product(::typeof(*), a::Tensor, b::Tensor) = is_blas_vector(a.data) && is_blas_vector(b.data)
+owns_product(product, a, b) = false
 
 # Vectors to be used again, in the kernel workspace of the task. Small ones are cheaper to allocate, and
 # there is a limit on how much memory may wait here.
