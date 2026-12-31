@@ -256,6 +256,81 @@ end
     end
 end
 
+@testset "Independent calls on several threads" begin
+    rng = Xoshiro(8)
+    blas = BLAS.get_num_threads()
+    try
+        BLAS.set_num_threads(1)
+        @test TI.map_workers() == Threads.nthreads()
+        @test TI.threaded_map(x -> x^2, 1:50) == (1:50) .^ 2
+        @test TI.threaded_map(x -> x^2, 1:50) isa Vector{Int}
+        @test TI.threaded_map(sum, ((1, 2), (3, 4))) == [3, 7]
+        @test isempty(TI.threaded_map(sqrt, Float64[])) && TI.threaded_map(sqrt, [4.0]) == [2.0]
+        # The error is that of a loop, and later calls work.
+        attempt = try
+            TI.threaded_map(x -> x < 5 ? x : throw(DomainError(x)), 1:40)
+        catch err
+            err
+        end
+        @test attempt isa DomainError && attempt.val == 5
+
+        # Calls at the same time share plans, but neither scratch space nor results.
+        for symmetry in (nothing, "U1", "fU1")
+            space(d) = isnothing(symmetry) ? Index(d) : leg(rng, d; symmetry)
+            i, j, k, s = space(12), space(12), space(12), space(4)
+            ts = [random_tensor(rng, ComplexF64, [i, s, dag(j), k]) for _ in 1:12]
+            m = random_tensor(rng, ComplexF64, [j, dag(j')])
+            function f(t)
+                q, r = qr(t * m, [i, s])
+                u, v, _, err = factorize_svd(t, [i, s]; maxdim = 5)
+                return array(q * r, i, s, j', k), array(u * v, i, s, j, k), err
+            end
+            clear_caches!()
+            together = TI.threaded_map(f, ts)
+            @test all(isapprox(x, y; rtol = 1.0e-12) for (a, b) in zip(together, map(f, ts)) for (x, y) in zip(a, b))
+        end
+
+        # The workers keep their buffers for as long as the scope is open.
+        TI.with_kernel_workspace() do
+            own = TI.kernel_workspace()
+            seen() = (sleep(0.002); objectid(TI.kernel_workspace()))
+            first_run = unique(TI.threaded_map(_ -> seen(), 1:40))
+            @test unique(TI.threaded_map(_ -> seen(), 1:40)) ⊆ [objectid(own); objectid.(get(own, :workers, []))]
+            @test length(first_run) <= Threads.nthreads()
+            @test TI.kernel_workspace() === own
+        end
+        # A call can use threads itself.
+        @test TI.threaded_map(n -> sum(TI.threaded_map(abs2, 1:n)), 1:6) == cumsum((1:6) .^ 2)
+
+        # With threads in BLAS the calls stay on this task.
+        BLAS.set_num_threads(2)
+        if BLAS.get_num_threads() == 2
+            here = current_task()
+            @test TI.map_workers() == 1
+            @test all(TI.threaded_map(_ -> current_task() === here, 1:20))
+        end
+    finally
+        BLAS.set_num_threads(blas)
+    end
+end
+
+@testset "QR of several charge blocks at once: $T" for T in (Float64, ComplexF32)
+    blas = BLAS.get_num_threads()
+    try
+        BLAS.set_num_threads(1)
+        rng = Xoshiro(9)
+        blocks = [randn(rng, T, m, n) for (m, n) in ((70, 70), (40, 90), (150, 30), (300, 100), (8, 8), (90, 60))]
+        for f in (NB.matrix_qr_factors, TI.isometric_split)
+            for (M, (Q, R)) in zip(blocks, NB.factor_blocks(f, blocks))
+                @test Q * R ≈ M && Q' * Q ≈ I && size(Q, 2) == min(size(M)...)
+                @test f === TI.isometric_split || istriu(R)
+            end
+        end
+    finally
+        BLAS.set_num_threads(blas)
+    end
+end
+
 @testset "Other number types" begin
     i, j = new_index(3; charges = [0, 1, 1]), new_index(4; charges = [0, 0, 1, 2])
     a = from_array(big.(array(random_tensor(Xoshiro(8), Float64, [i, dag(j)]))), (i, dag(j)))

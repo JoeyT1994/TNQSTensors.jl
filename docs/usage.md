@@ -134,6 +134,11 @@ only BLAS is threaded, which can be several times slower for many small or
 medium charge blocks. The library never changes the BLAS setting itself. For
 a few very large blocks, or a single large SVD, compare both settings.
 
+An algorithm with many independent steps on small tensors gains more from
+taking the steps at the same time. `TensorInterface.threaded_map(f, xs)` does
+so under the same conditions, with scratch buffers for each worker, and
+returns the results in order.
+
 ## Stored plans
 
 Plans for moving and multiplying charge blocks are kept for later tensors of
