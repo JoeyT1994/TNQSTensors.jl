@@ -167,7 +167,7 @@ isgraded
     from_array(A, outs, ins)
 
 A tensor with the indices `is` and a copy of the entries of `A`, which has one axis per index or lists
-the entries with the first index fastest. Integers become floating-point numbers. Entries that break
+the entries, as a vector or matrix, with the first index fastest. Integers become floating-point numbers. Entries that break
 the symmetry of graded indices throw an `ArgumentError`.
 
 The second form gives the tensor `t` with `matrix(t, outs, ins) == A`, on the legs `outs` and `dag.(ins)`.
@@ -371,7 +371,7 @@ from_matrix(M, outs, ins) = from_array(reshape(M, dim(collect(outs)), dim(collec
 """
     factorize_svd(t, left; kwargs...)
 
-Split `t` across `left` and its complement. Return `(L, R, S, error)` where
+Split `t` across `left`, whose indices `t` must have, and its complement. Return `(L, R, S, error)` where
 `L * R` is the approximation, `S` holds the retained singular values and `error`
 is the local truncation error. With `ortho = "none"`, the two factors each
 absorb a square root of `S`.
@@ -585,6 +585,15 @@ Give the memory of the array `A` back to its device now rather than at the next 
 collection. `A` must not be used afterwards; other arrays sharing its memory stay valid.
 """
 release!(A) = nothing
+
+"""
+    clear_caches!()
+
+Forget the stored plans for moving and multiplying charge blocks, including their index tables on a
+device. Tensors stay valid, and plans are worked out again when they are needed. The memory is freed by
+the next garbage collection.
+"""
+function clear_caches! end
 
 # Run f with an owned temporary. A reshape can return the input itself, so
 # leave that object alone when borrowing storage from an existing array.

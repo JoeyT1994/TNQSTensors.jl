@@ -44,6 +44,7 @@ index with the same space or `prime(i)` to distinguish two copies of a leg.
 ### Split and truncate
 
 The indices in the second argument of `factorize_svd` become the row indices.
+An index that the tensor does not have throws an `ArgumentError`.
 With `ortho = "none"`, the two factors share the singular values, so `L * R`
 reconstructs the approximation. The error is the discarded fraction of the
 squared norm.
@@ -113,6 +114,35 @@ one, use a pair of integers per basis state. Fermionic indices carry the
 parity used when exchanging legs. Keep the leg order explicit when converting
 a fermionic operator to a matrix.
 
+Broadcasting acts on the stored entries only. On a graded tensor `T .+ 1`
+leaves the entries that break the symmetry at zero, unlike `array(T) .+ 1`.
+Tensors are never changed in place, because tensors that differ only in
+their indices share storage. Write `T = T .* 2` instead of `T .*= 2`.
+
+## Threads
+
+Start Julia with several threads and give BLAS one thread to let the library
+divide charge blocks and large dense products among the Julia threads.
+
+```julia
+using LinearAlgebra
+BLAS.set_num_threads(1)
+```
+
+With more than one BLAS thread these operations run one after another and
+only BLAS is threaded, which can be several times slower for many small or
+medium charge blocks. The library never changes the BLAS setting itself. For
+a few very large blocks, or a single large SVD, compare both settings.
+
+## Stored plans
+
+Plans for moving and multiplying charge blocks are kept for later tensors of
+the same structure. On a GPU they include index tables with an integer per
+tensor entry. These take at most about a quarter of the free device memory
+and are then built afresh. `clear_caches!()` forgets all plans, for example
+between two simulations. Follow it with `GC.gc()` and `CUDA.reclaim()` to
+return the memory to the device.
+
 ## Optional extensions
 
 - Load CUDA.jl and use `Adapt.adapt(CUDA.CuArray, T)` to move a tensor to
@@ -126,8 +156,29 @@ a fermionic operator to a matrix.
   of the same names, such as `Index` and `inds`. When you need both, use
   `import ITensors` and qualify its names.
 
+## Writing algorithms on top
+
+`TNQSTensors.TensorInterface` is the supported layer for packages such as
+TensorNetworkQuantumSimulator.jl. It holds the exported functions and those
+for algorithms: truncation, fermionic signs, batches of tensors and the
+combined kernels for messages and gauged QR. Its functions have docstrings
+and only change in a breaking release. Everything in
+`TNQSTensors.NativeBackend`, including the layout of `T.data`, is internal.
+
 ## Tests
 
 Run `julia --project=. -e 'using Pkg; Pkg.test()'` for the core suite.
 In an environment containing both packages, run `test/itensors.jl` with
 and without the argument `first` to check both import orders.
+
+CI has no GPU, and the coverage badge counts only `src`. Run the CUDA tests
+on a GPU before each release and after any change to `ext` or to the batched
+kernels.
+
+```sh
+julia --project=benchmarks/gpu -e 'using Pkg; Pkg.instantiate()'
+for t in factorizations reductions interleaved; do
+    julia --project=benchmarks/gpu -t 4 test/$t.jl gpu
+done
+julia --project=benchmarks/gpu -t 4 test/gpu_memory.jl
+```

@@ -264,6 +264,66 @@ end
     @test array(a * b) ≈ array(a) * array(b) rtol = 1.0e-60
 end
 
+@testset "Rejected input: $kind" for kind in ("dense", "U1", "fU1")
+    leg() = kind == "dense" ? Index(4) : new_index(4; charges = [0, 1, 1, 0], symmetry = kind)
+    i, j, k, z = (leg() for _ in 1:4)
+    t = random_tensor(Xoshiro(10), Float64, [i, dag(j), k])
+    splits = (svd, qr, factorize, factorize_svd, (t, l) -> TI.truncated_svd(t, l; trunc = TI.truncation_strategy(; maxdim = 2)))
+    for f in splits
+        @test_throws ArgumentError f(t, [z])
+        @test_throws ArgumentError f(t, [i, z])
+        @test_throws ArgumentError f(t, [i'])
+        @test commoninds(first(f(t, [k, i])), t) == [k, i]
+    end
+    @test_throws ArgumentError factorize(t, [z]; ortho = "right")
+    @test_throws ArgumentError TI.batched_qr(TI.batch([t, t]), [[i], [z]])
+    # Another tensor stands for the legs it shares.
+    s = random_tensor(Xoshiro(11), Float64, [dag(i), z])
+    @test commoninds(first(qr(t, s)), t) == [i]
+    @test reduce(*, qr(t, s)) ≈ t
+
+    # An assignment would also change the tensors that share this storage.
+    before = copy(t)
+    @test_throws ArgumentError t .*= 2
+    @test_throws ArgumentError t .= 0
+    @test t == before && 2 .* t == t * 2
+end
+
+@testset "Arrays of another rank" begin
+    i, j = Index(2), Index(3)
+    @test_throws DimensionMismatch from_array(ones(3, 2, 1), (i, j))
+    @test_throws DimensionMismatch from_array(ones(2, 3, 1), (i, j))
+    @test_throws DimensionMismatch from_array(ones(2, 1, 3), [i], [j])
+    @test array(from_array(1.0:6.0, (i, j))) == reshape(1:6, 2, 3)
+end
+
+@testset "Stored plans" begin
+    rng = Xoshiro(12)
+    i, j, k = (leg(rng, 6; symmetry = "fU1") for _ in 1:3)
+    a, b = random_tensor(rng, Float64, [i, dag(j), k]), random_tensor(rng, Float64, [j, dag(k), dag(i')])
+    clear_caches!()
+    @test NB.DEVICE_TABLE_BYTES[] == 0 && isempty(NB.LAYOUTS)
+    c = a * b
+    @test !isempty(NB.LAYOUTS)
+    # The path of a device, on arrays of the CPU
+    move(t, p) = invoke(NB.to_b!, Tuple{AbstractVector, AbstractVector, NB.Copies}, similar(t.data), t.data, p)
+    p = NB.permutation(a.layout, [3, 1, 2])
+    moved = move(a, p)
+    bytes = NB.DEVICE_TABLE_BYTES[]
+    @test bytes >= 4 * length(a) && length(p.on_device) == 1
+    @test move(a, p) == moved && NB.DEVICE_TABLE_BYTES[] == bytes
+    # A table over the limit replaces all others.
+    other = Dict{Any, Tuple{AbstractVector, Union{Nothing, AbstractVector}}}()
+    @lock NB.LAYOUT_LOCK NB.count_device_table!(other, 100, 99)
+    @test NB.DEVICE_TABLE_BYTES[] == 100 && isempty(p.on_device)
+    @test move(a, p) == moved && length(p.on_device) == 1
+    # Tensors from before a clearing work with those from after it.
+    clear_caches!()
+    @test NB.DEVICE_TABLE_BYTES[] == 0 && isempty(p.on_device) && isempty(NB.GROUPED_BLOCKS)
+    @test a * b ≈ c && a * copy(b) ≈ c && a + from_array(array(a), inds(a)) ≈ 2a
+    @test array(a, k, i, j) == array(from_array(array(a), inds(a)), k, i, j)
+end
+
 @testset "Algorithm tokens" begin
     alg = TI.Algorithm("bp"; maxiter = 5)
     @test alg isa TI.Algorithm"bp" && alg.kwargs.maxiter == 5 && TI.Algorithm(alg) === alg
