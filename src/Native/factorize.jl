@@ -1,8 +1,11 @@
 # Factorisations. `left` holds the row legs, the other legs are the columns, and each new bond is
 # shared by the two factors either side of it. A graded tensor is one matrix per charge, and the bond
 # carries that charge into the left factor and out of the right one. A dense tensor is one matrix.
+# Another tensor as `left` stands for the legs it shares, but every index given explicitly has to exist.
 row_legs(t::Tensor, left) = row_legs(t.legs, left)
-row_legs(legs::Vector{Index}, left) = Index[legs[findfirst(==(i), legs)] for i in TI.commoninds(legs_of(left), legs)]
+row_legs(legs::Vector{Index}, left::Tensor) = row_legs(legs, TI.commoninds(left, legs))
+row_legs(legs::Vector{Index}, left) = Index[legs[@something(findfirst(==(i), legs), missing_leg(i, legs))] for i in legs_of(left)]
+@noinline missing_leg(i, legs) = throw(ArgumentError("Cannot split across $i: the tensor has the indices $(join(legs, " "))."))
 
 struct Blocks{M <: AbstractMatrix}
     matrices::Vector{M}
@@ -84,16 +87,16 @@ function factor_blocks(f::F, matrices) where {F}
     # work amortizes creating another task. Start the larger blocks first.
     work(A) = length(A) * min(size(A)...)
     rest = sum(work, matrices) - maximum(work, matrices)
-    # A full SVD takes substantially more work than a thin QR.
-    threshold = f === robust_svd ? 32^3 : 96^3
-    workers = min(Threads.nthreads(), length(matrices), 1 + rest ÷ threshold)
+    workers = min(Threads.nthreads(), length(matrices), 1 + rest ÷ 32^3)
     workers < 2 && return map(f, matrices)
+    factor = f === matrix_qr_factors ? concurrent_qr_factors :
+        f === TI.isometric_split ? M -> TI.isometric_split(M, concurrent_qr_factors) : f
     order = sortperm(matrices; by = work, rev = true)
     results = Vector{Base.promote_op(f, eltype(matrices))}(undef, length(matrices))
     TI.threaded_slices(workers) do worker
         for j in worker:workers:length(order)
             i = order[j]
-            results[i] = f(matrices[i])
+            results[i] = factor(matrices[i])
         end
     end
     return results
@@ -305,6 +308,13 @@ function TI.isometric_split(M, qr_factors = matrix_qr_factors)
 end
 
 matrix_qr_factors(M) = generic_qr(M)
+
+# The compact WY path makes many small BLAS calls. OpenBLAS can take a lock in each, so that they hold
+# each other up when several blocks are factorised at once.
+function concurrent_qr_factors(M)
+    k = min(size(M)...)
+    return k <= 64 || max(size(M)...) <= 2k ? packed_qr!(copy(M)) : matrix_qr_factors(M)
+end
 function generic_qr(M)
     F = LinearAlgebra.qr(M)
     k = min(size(F.factors)...)

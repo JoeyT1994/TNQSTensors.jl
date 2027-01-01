@@ -111,7 +111,8 @@ the charge-conserving case.
 The default CPU QR uses LAPACK reflectors directly on small panels and
 large near-square matrices. Other shapes retain Julia’s QR implementation.
 For charge blocks, native QR and SVD may use Julia threads when BLAS uses
-one thread. User-supplied factorization callbacks still run in charge order.
+one thread. Blocks factorized at the same time use the reflectors directly
+except for large, strongly rectangular ones. User-supplied factorization callbacks still run in charge order.
 The library leaves the BLAS thread count unchanged.
 
 On CUDA, dense QR uses a single Householder kernel when both dimensions

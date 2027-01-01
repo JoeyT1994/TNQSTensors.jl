@@ -167,7 +167,7 @@ isgraded
     from_array(A, outs, ins)
 
 A tensor with the indices `is` and a copy of the entries of `A`, which has one axis per index or lists
-the entries with the first index fastest. Integers become floating-point numbers. Entries that break
+the entries, as a vector or matrix, with the first index fastest. Integers become floating-point numbers. Entries that break
 the symmetry of graded indices throw an `ArgumentError`.
 
 The second form gives the tensor `t` with `matrix(t, outs, ins) == A`, on the legs `outs` and `dag.(ins)`.
@@ -371,7 +371,7 @@ from_matrix(M, outs, ins) = from_array(reshape(M, dim(collect(outs)), dim(collec
 """
     factorize_svd(t, left; kwargs...)
 
-Split `t` across `left` and its complement. Return `(L, R, S, error)` where
+Split `t` across `left`, whose indices `t` must have, and its complement. Return `(L, R, S, error)` where
 `L * R` is the approximation, `S` holds the retained singular values and `error`
 is the local truncation error. With `ortho = "none"`, the two factors each
 absorb a square root of `S`.
@@ -586,6 +586,15 @@ collection. `A` must not be used afterwards; other arrays sharing its memory sta
 """
 release!(A) = nothing
 
+"""
+    clear_caches!()
+
+Forget the stored plans for moving and multiplying charge blocks, including their index tables on a
+device. Tensors stay valid, and plans are worked out again when they are needed. The memory is freed by
+the next garbage collection.
+"""
+function clear_caches! end
+
 # Run f with an owned temporary. A reshape can return the input itself, so
 # leave that object alone when borrowing storage from an existing array.
 @inline function with_temporary(f::F, tmp, owner = nothing) where {F}
@@ -762,6 +771,69 @@ function threaded_slices(f, n::Integer)
         f(k)
     end
     return nothing
+end
+
+"""
+    threaded_map(f, xs)
+
+`[f(x) for x in xs]` on the Julia threads, for calls that are independent, such as the updates of belief
+propagation messages that do not feed into each other. The calls start in the order of `xs`, one at a time
+on each worker. The workers have scratch buffers of their own (see [`with_kernel_workspace`](@ref)), which
+later calls use again if they come from the same workspace.
+
+`f` may read shared data, but has to leave writing it to the caller. If calls fail, the error of the first
+one in `xs` is thrown. With a single Julia thread, or with BLAS on more than one, the calls run one after
+another (see [`map_workers`](@ref)).
+"""
+function threaded_map(f::F, xs) where {F}
+    items = xs isa AbstractVector ? xs : collect(xs)
+    n = length(items)
+    workers = min(map_workers(), n)
+    workers < 2 && return with_kernel_workspace(() -> map(f, items))
+    # The scratch space of the workers lives in that of this task, and so for as long.
+    own = reusable_workspace()
+    spaces = get!(() -> Dict{Any, Any}[], own, :workers)::Vector{Dict{Any, Any}}
+    while length(spaces) < workers - 1
+        push!(spaces, Dict{Any, Any}())
+    end
+    results = Vector{Any}(undef, n)
+    errors = Vector{Any}(nothing, n)
+    next, failed = Threads.Atomic{Int}(1), Threads.Atomic{Bool}(false)
+    work() = take_calls!(results, errors, next, failed, f, items)
+    @sync begin
+        for j in 1:(workers - 1)
+            Threads.@spawn task_local_storage(work, :tnqs_kernel_workspace, spaces[j])
+        end
+        with_kernel_workspace(work)
+    end
+    # Every call before a failed one has run, so this is the error of a loop.
+    first_error = findfirst(!isnothing, errors)
+    isnothing(first_error) || throw(errors[first_error])
+    return map(identity, results)
+end
+
+"""
+    map_workers()
+
+How many calls [`threaded_map`](@ref) runs at the same time: the number of Julia threads if BLAS uses one
+thread, and otherwise one. An algorithm can choose by this between an order of its steps that allows many at
+a time and one that needs fewer steps.
+"""
+map_workers() = LinearAlgebra.BLAS.get_num_threads() == 1 ? Threads.nthreads() : 1
+
+# One worker of `threaded_map`: take the next call until there are none left or one has failed.
+function take_calls!(results, errors, next, failed, f::F, items) where {F}
+    while !failed[]
+        k = Threads.atomic_add!(next, 1)
+        k > length(results) && return
+        try
+            results[k] = f(items[begin + k - 1])
+        catch err
+            errors[k] = err
+            failed[] = true
+        end
+    end
+    return
 end
 
 export Algorithm, @Algorithm_str

@@ -256,12 +256,147 @@ end
     end
 end
 
+@testset "Independent calls on several threads" begin
+    rng = Xoshiro(8)
+    blas = BLAS.get_num_threads()
+    try
+        BLAS.set_num_threads(1)
+        @test TI.map_workers() == Threads.nthreads()
+        @test TI.threaded_map(x -> x^2, 1:50) == (1:50) .^ 2
+        @test TI.threaded_map(x -> x^2, 1:50) isa Vector{Int}
+        @test TI.threaded_map(sum, ((1, 2), (3, 4))) == [3, 7]
+        @test isempty(TI.threaded_map(sqrt, Float64[])) && TI.threaded_map(sqrt, [4.0]) == [2.0]
+        # The error is that of a loop, and later calls work.
+        attempt = try
+            TI.threaded_map(x -> x < 5 ? x : throw(DomainError(x)), 1:40)
+        catch err
+            err
+        end
+        @test attempt isa DomainError && attempt.val == 5
+
+        # Calls at the same time share plans, but neither scratch space nor results.
+        for symmetry in (nothing, "U1", "fU1")
+            space(d) = isnothing(symmetry) ? Index(d) : leg(rng, d; symmetry)
+            i, j, k, s = space(12), space(12), space(12), space(4)
+            ts = [random_tensor(rng, ComplexF64, [i, s, dag(j), k]) for _ in 1:12]
+            m = random_tensor(rng, ComplexF64, [j, dag(j')])
+            function f(t)
+                q, r = qr(t * m, [i, s])
+                u, v, _, err = factorize_svd(t, [i, s]; maxdim = 5)
+                return array(q * r, i, s, j', k), array(u * v, i, s, j, k), err
+            end
+            clear_caches!()
+            together = TI.threaded_map(f, ts)
+            @test all(isapprox(x, y; rtol = 1.0e-12) for (a, b) in zip(together, map(f, ts)) for (x, y) in zip(a, b))
+        end
+
+        # The workers keep their buffers for as long as the scope is open.
+        TI.with_kernel_workspace() do
+            own = TI.kernel_workspace()
+            seen() = (sleep(0.002); objectid(TI.kernel_workspace()))
+            first_run = unique(TI.threaded_map(_ -> seen(), 1:40))
+            @test unique(TI.threaded_map(_ -> seen(), 1:40)) ⊆ [objectid(own); objectid.(get(own, :workers, []))]
+            @test length(first_run) <= Threads.nthreads()
+            @test TI.kernel_workspace() === own
+        end
+        # A call can use threads itself.
+        @test TI.threaded_map(n -> sum(TI.threaded_map(abs2, 1:n)), 1:6) == cumsum((1:6) .^ 2)
+
+        # With threads in BLAS the calls stay on this task.
+        BLAS.set_num_threads(2)
+        if BLAS.get_num_threads() == 2
+            here = current_task()
+            @test TI.map_workers() == 1
+            @test all(TI.threaded_map(_ -> current_task() === here, 1:20))
+        end
+    finally
+        BLAS.set_num_threads(blas)
+    end
+end
+
+@testset "QR of several charge blocks at once: $T" for T in (Float64, ComplexF32)
+    blas = BLAS.get_num_threads()
+    try
+        BLAS.set_num_threads(1)
+        rng = Xoshiro(9)
+        blocks = [randn(rng, T, m, n) for (m, n) in ((70, 70), (40, 90), (150, 30), (300, 100), (8, 8), (90, 60))]
+        for f in (NB.matrix_qr_factors, TI.isometric_split)
+            for (M, (Q, R)) in zip(blocks, NB.factor_blocks(f, blocks))
+                @test Q * R ≈ M && Q' * Q ≈ I && size(Q, 2) == min(size(M)...)
+                @test f === TI.isometric_split || istriu(R)
+            end
+        end
+    finally
+        BLAS.set_num_threads(blas)
+    end
+end
+
 @testset "Other number types" begin
     i, j = new_index(3; charges = [0, 1, 1]), new_index(4; charges = [0, 0, 1, 2])
     a = from_array(big.(array(random_tensor(Xoshiro(8), Float64, [i, dag(j)]))), (i, dag(j)))
     b = from_array(big.(array(random_tensor(Xoshiro(9), Float64, [j, dag(i')]))), (j, dag(i')))
     @test eltype(a * b) == BigFloat
     @test array(a * b) ≈ array(a) * array(b) rtol = 1.0e-60
+end
+
+@testset "Rejected input: $kind" for kind in ("dense", "U1", "fU1")
+    leg() = kind == "dense" ? Index(4) : new_index(4; charges = [0, 1, 1, 0], symmetry = kind)
+    i, j, k, z = (leg() for _ in 1:4)
+    t = random_tensor(Xoshiro(10), Float64, [i, dag(j), k])
+    splits = (svd, qr, factorize, factorize_svd, (t, l) -> TI.truncated_svd(t, l; trunc = TI.truncation_strategy(; maxdim = 2)))
+    for f in splits
+        @test_throws ArgumentError f(t, [z])
+        @test_throws ArgumentError f(t, [i, z])
+        @test_throws ArgumentError f(t, [i'])
+        @test commoninds(first(f(t, [k, i])), t) == [k, i]
+    end
+    @test_throws ArgumentError factorize(t, [z]; ortho = "right")
+    @test_throws ArgumentError TI.batched_qr(TI.batch([t, t]), [[i], [z]])
+    # Another tensor stands for the legs it shares.
+    s = random_tensor(Xoshiro(11), Float64, [dag(i), z])
+    @test commoninds(first(qr(t, s)), t) == [i]
+    @test reduce(*, qr(t, s)) ≈ t
+
+    # An assignment would also change the tensors that share this storage.
+    before = copy(t)
+    @test_throws ArgumentError t .*= 2
+    @test_throws ArgumentError t .= 0
+    @test t == before && 2 .* t == t * 2
+end
+
+@testset "Arrays of another rank" begin
+    i, j = Index(2), Index(3)
+    @test_throws DimensionMismatch from_array(ones(3, 2, 1), (i, j))
+    @test_throws DimensionMismatch from_array(ones(2, 3, 1), (i, j))
+    @test_throws DimensionMismatch from_array(ones(2, 1, 3), [i], [j])
+    @test array(from_array(1.0:6.0, (i, j))) == reshape(1:6, 2, 3)
+end
+
+@testset "Stored plans" begin
+    rng = Xoshiro(12)
+    i, j, k = (leg(rng, 6; symmetry = "fU1") for _ in 1:3)
+    a, b = random_tensor(rng, Float64, [i, dag(j), k]), random_tensor(rng, Float64, [j, dag(k), dag(i')])
+    clear_caches!()
+    @test NB.DEVICE_TABLE_BYTES[] == 0 && isempty(NB.LAYOUTS)
+    c = a * b
+    @test !isempty(NB.LAYOUTS)
+    # The path of a device, on arrays of the CPU
+    move(t, p) = invoke(NB.to_b!, Tuple{AbstractVector, AbstractVector, NB.Copies}, similar(t.data), t.data, p)
+    p = NB.permutation(a.layout, [3, 1, 2])
+    moved = move(a, p)
+    bytes = NB.DEVICE_TABLE_BYTES[]
+    @test bytes >= 4 * length(a) && length(p.on_device) == 1
+    @test move(a, p) == moved && NB.DEVICE_TABLE_BYTES[] == bytes
+    # A table over the limit replaces all others.
+    other = Dict{Any, Tuple{AbstractVector, Union{Nothing, AbstractVector}}}()
+    @lock NB.LAYOUT_LOCK NB.count_device_table!(other, 100, 99)
+    @test NB.DEVICE_TABLE_BYTES[] == 100 && isempty(p.on_device)
+    @test move(a, p) == moved && length(p.on_device) == 1
+    # Tensors from before a clearing work with those from after it.
+    clear_caches!()
+    @test NB.DEVICE_TABLE_BYTES[] == 0 && isempty(p.on_device) && isempty(NB.GROUPED_BLOCKS)
+    @test a * b ≈ c && a * copy(b) ≈ c && a + from_array(array(a), inds(a)) ≈ 2a
+    @test array(a, k, i, j) == array(from_array(array(a), inds(a)), k, i, j)
 end
 
 @testset "Algorithm tokens" begin

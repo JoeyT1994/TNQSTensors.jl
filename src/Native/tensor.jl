@@ -77,7 +77,7 @@ end
 # Construction. `from_array` copies, `wrap_array` takes ownership of the array.
 function TI.from_array(A::AbstractArray, legs::IndexCollection)
     # a flat vector or a matrix can list the entries, but not an array with the wrong shape
-    ndims(A) == length(legs) && any(k -> size(A, k) != legs[k].dim, eachindex(legs)) &&
+    (ndims(A) == length(legs) ? any(k -> size(A, k) != legs[k].dim, eachindex(legs)) : ndims(A) > 2) &&
         throw(DimensionMismatch("Got an array of size $(size(A)) for indices of dimensions $(TI.dim.(legs))."))
     T = float_type(eltype(A))
     # Some array types only keep their type if no element type is given.
@@ -367,6 +367,11 @@ function Base.Broadcast.broadcasted(::TensorStyle, f, args...)
     t = args[findfirst(a -> a isa Tensor, args)]
     return with_data(t, broadcast(f, map(a -> a isa Tensor ? aligned_data(a, t.legs) : a, args)...))
 end
+# Tensors that differ only in their legs share storage, so writing to one would change the others.
+Base.Broadcast.materialize!(t::Tensor, x) = no_assignment()
+Base.Broadcast.materialize!(t::Tensor, x::Base.Broadcast.Broadcasted) = no_assignment()
+@noinline no_assignment() =
+    throw(ArgumentError("Tensors can share storage and are not changed in place. Write `t = t .* x` instead of `t .*= x`."))
 
 # Fusing legs into one is a change of shape, so a combiner stores no entries. Contracting it with a
 # tensor that has the fused leg splits that leg again. The fused leg of graded ones has a sector for

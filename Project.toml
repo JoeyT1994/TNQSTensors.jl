@@ -1,7 +1,7 @@
 name = "TNQSTensors"
 uuid = "4389ff24-0f00-45c5-927a-6ff67b091965"
 authors = ["JoeyT1994 <jtindall@flatironinstitute.org>", "and contributors"]
-version = "0.1.4"
+version = "0.1.5"
 license = "MIT"
 
 [deps]

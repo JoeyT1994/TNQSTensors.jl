@@ -401,8 +401,43 @@ function device_positions(c::Copies, ref::AbstractVector)
             signs = on_device(Int8.(sign.(positions)))
             positions .= abs.(positions)
         end
+        bytes = sizeof(positions) + (isnothing(signs) ? 0 : sizeof(signs))
+        count_device_table!(c.on_device, bytes, device_table_limit(ref))
         return on_device(positions), signs
     end
+end
+
+# These tables hold an integer for every entry of a tensor, so they are limited by their size and not by
+# their number: together they take at most a quarter of the memory that would be free without them. When
+# a new one exceeds that, all others are forgotten. A kernel that still uses one keeps it alive.
+const DEVICE_TABLES = Dict{Any, Tuple{AbstractVector, Union{Nothing, AbstractVector}}}[]
+const DEVICE_TABLE_BYTES = Ref(0)
+device_table_limit(ref) = (TI.free_memory(ref) + DEVICE_TABLE_BYTES[]) ÷ 4
+# Call these two with LAYOUT_LOCK held.
+function count_device_table!(tables, bytes, limit)
+    DEVICE_TABLE_BYTES[] + bytes > limit && forget_device_tables!()
+    push!(DEVICE_TABLES, tables)
+    DEVICE_TABLE_BYTES[] += bytes
+    return
+end
+function forget_device_tables!()
+    foreach(empty!, DEVICE_TABLES)
+    empty!(DEVICE_TABLES)
+    DEVICE_TABLE_BYTES[] = 0
+    return
+end
+
+function TI.clear_caches!()
+    @lock LAYOUT_LOCK begin
+        forget_device_tables!()
+        for l in values(LAYOUTS)
+            foreach(empty!, (l.fusions, l.permutations, l.signs))
+            l.expansion[] = nothing
+        end
+        empty!(LAYOUTS)
+        empty!(GROUPED_BLOCKS)
+    end
+    return nothing
 end
 
 function run_copies!(dst::Vector{T}, dst_offsets, ds, src::AbstractVector{T}, src_offsets, ss, c::Copies) where {T}
