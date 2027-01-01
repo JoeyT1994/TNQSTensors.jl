@@ -779,7 +779,7 @@ end
 `[f(x) for x in xs]` on the Julia threads, for calls that are independent, such as the updates of belief
 propagation messages that do not feed into each other. The calls start in the order of `xs`, one at a time
 on each worker. The workers have scratch buffers of their own (see [`with_kernel_workspace`](@ref)), which
-later calls use again if they come from the same workspace.
+later calls use again if they come from the same workspace. `f` may call `threaded_map` itself.
 
 `f` may read shared data, but has to leave writing it to the caller. If calls fail, the error of the first
 one in `xs` is thrown. With a single Julia thread, or with BLAS on more than one, the calls run one after
@@ -790,22 +790,21 @@ function threaded_map(f::F, xs) where {F}
     n = length(items)
     workers = min(map_workers(), n)
     workers < 2 && return with_kernel_workspace(() -> map(f, items))
-    # The scratch space of the workers lives in that of this task, and so for as long.
-    own = reusable_workspace()
-    spaces = get!(() -> Dict{Any, Any}[], own, :workers)::Vector{Dict{Any, Any}}
-    while length(spaces) < workers - 1
-        push!(spaces, Dict{Any, Any}())
-    end
+    # The scratch spaces of the workers are kept in that of this task, and so for as long. Take them out
+    # while they are in use: a call that runs on this task may use `threaded_map` itself.
+    spare = get!(() -> Dict{Any, Any}[], reusable_workspace(), :workers)::Vector{Dict{Any, Any}}
+    spaces = [isempty(spare) ? Dict{Any, Any}() : pop!(spare) for _ in 2:workers]
     results = Vector{Any}(undef, n)
     errors = Vector{Any}(nothing, n)
     next, failed = Threads.Atomic{Int}(1), Threads.Atomic{Bool}(false)
     work() = take_calls!(results, errors, next, failed, f, items)
     @sync begin
-        for j in 1:(workers - 1)
-            Threads.@spawn task_local_storage(work, :tnqs_kernel_workspace, spaces[j])
+        for space in spaces
+            Threads.@spawn task_local_storage(work, :tnqs_kernel_workspace, space)
         end
         with_kernel_workspace(work)
     end
+    append!(spare, spaces)
     # Every call before a failed one has run, so this is the error of a loop.
     first_error = findfirst(!isnothing, errors)
     isnothing(first_error) || throw(errors[first_error])
