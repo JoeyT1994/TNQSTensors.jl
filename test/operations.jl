@@ -301,6 +301,18 @@ end
         end
         # A call can use threads itself.
         @test TI.threaded_map(n -> sum(TI.threaded_map(abs2, 1:n)), 1:6) == cumsum((1:6) .^ 2)
+        # No two calls use the same scratch space at the same time, at either level.
+        in_use, clashes, guard = Set{UInt}(), Threads.Atomic{Int}(0), ReentrantLock()
+        function use_workspace(_)
+            id = objectid(TI.kernel_workspace())
+            @lock guard (id in in_use && Threads.atomic_add!(clashes, 1); push!(in_use, id))
+            sleep(0.002)
+            @lock guard delete!(in_use, id)
+        end
+        for _ in 1:2
+            TI.threaded_map(_ -> TI.threaded_map(use_workspace, 1:8), 1:8)
+        end
+        @test clashes[] == 0
 
         # With threads in BLAS the calls stay on this task.
         BLAS.set_num_threads(2)
